@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { useEffect, useState, type ReactNode } from 'react'
 import {
   Activity,
@@ -42,8 +42,14 @@ const NAV_ITEMS = [
   { href: ROUTES.SETTINGS, label: NAV_LABELS.SETTINGS, slug: 'settings', icon: Settings },
 ]
 
+const PUBLIC_AUTH_PATHS = ['/login', '/signup', '/verify-email']
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname()
+  const router = useRouter()
+  const isPublicAuthPage = PUBLIC_AUTH_PATHS.some(
+    (publicPath) => pathname === publicPath || pathname.startsWith(`${publicPath}/`),
+  )
   const hydrated = useChronoStore((s) => s.hydrated)
   const sessions = useChronoStore((s) => s.sessions)
   const leaves = useChronoStore((s) => s.leaves)
@@ -55,10 +61,17 @@ export function AppShell({ children }: { children: ReactNode }) {
   const checkOutLive = useChronoStore((s) => s.checkOutLive)
   const shiftWeek = useChronoStore((s) => s.shiftWeek)
   const jumpToToday = useChronoStore((s) => s.jumpToToday)
+  const authHydrated = useAuthStore((s) => s.hydrated)
   const authUser = useAuthStore((s) => s.user)
   const logout = useAuthStore((s) => s.logout)
   const canWriteSessions = useAuthStore((s) => s.can('sessions:write'))
   const canAdmin = useAuthStore((s) => s.can('members:manage'))
+
+  useEffect(() => {
+    if (!isPublicAuthPage && authHydrated && !authUser) {
+      router.replace('/login')
+    }
+  }, [authHydrated, authUser, isPublicAuthPage, router])
 
   const visibleNavItems = canAdmin
     ? [...NAV_ITEMS, { href: ROUTES.ADMIN, label: NAV_LABELS.ADMIN, slug: 'admin', icon: ShieldCheck }]
@@ -75,6 +88,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   // Developer keyboard shortcuts (disabled while typing inside inputs)
   useEffect(() => {
+    if (isPublicAuthPage || !authUser) return
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
       const tag = target?.tagName?.toLowerCase()
@@ -112,7 +126,23 @@ export function AppShell({ children }: { children: ReactNode }) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [jumpToToday, shiftWeek])
+  }, [authUser, isPublicAuthPage, jumpToToday, shiftWeek])
+
+  if (isPublicAuthPage) {
+    return (
+      <div className="dev-canvas flex min-h-screen w-full items-center justify-center px-4 py-8" style={{ color: 'var(--ink)' }}>
+        <main className="w-full max-w-md">{children}</main>
+      </div>
+    )
+  }
+
+  if (!authHydrated || !authUser) {
+    return (
+      <div className="dev-canvas flex min-h-screen w-full items-center justify-center px-4" style={{ color: 'var(--ink-muted)' }}>
+        <p className="font-mono-tabular text-xs">Verifying session...</p>
+      </div>
+    )
+  }
 
   const todayKey = hydrated ? getTodayKey() : activeWeekStartKey
   const summary = computeWeekSummary(
@@ -300,6 +330,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   onClick={async () => {
                     await logout()
                     toast.success('Signed out')
+                    router.replace('/login')
                   }}
                   className="p-1.5 rounded-lg border cursor-pointer"
                   style={{ borderColor: 'var(--border)', color: 'var(--ink-muted)' }}

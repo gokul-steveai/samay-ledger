@@ -94,8 +94,8 @@ async function run() {
         )
       } else {
         await client.query(
-          `INSERT INTO users (id, name, email, password_hash, role, is_root_admin)
-           VALUES ($1, $2, $3, $4, 'admin', TRUE)`,
+          `INSERT INTO users (id, name, email, password_hash, role, is_root_admin, email_verified_at)
+           VALUES ($1, $2, $3, $4, 'admin', TRUE, NOW())`,
           [
             randomUUID(),
             ROOT_ADMIN_NAME,
@@ -106,6 +106,11 @@ async function run() {
         console.log(`[seeded] root admin -> ${ROOT_ADMIN_EMAIL}`)
       }
     } else {
+      await client.query(
+        `UPDATE users
+         SET email_verified_at = COALESCE(email_verified_at, NOW())
+         WHERE is_root_admin = TRUE`,
+      )
       console.log(`[ok] root admin already exists -> ${ROOT_ADMIN_EMAIL}`)
     }
   } finally {

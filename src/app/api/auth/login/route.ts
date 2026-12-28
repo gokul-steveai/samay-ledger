@@ -6,6 +6,7 @@ import {
   verifyPassword,
 } from '@/adapters/auth/session'
 import { repoFindUserByEmail, toPublicUser } from '@/adapters/auth/repository'
+import { checkRateLimit, getClientKey } from '@/lib/rateLimit'
 
 const LoginSchema = z.object({
   email: z.email(),
@@ -13,6 +14,14 @@ const LoginSchema = z.object({
 })
 
 export async function POST(request: Request) {
+  const rl = checkRateLimit(getClientKey(request, 'auth-login'), 20, 60_000)
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: 'Too many sign-in attempts. Please wait and try again.' },
+      { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } },
+    )
+  }
+
   try {
     const json: unknown = await request.json()
     const parsed = LoginSchema.safeParse(json)
@@ -28,6 +37,16 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: 'Invalid email or password.' },
         { status: 401 },
+      )
+    }
+
+    if (!existing.emailVerifiedAt) {
+      return NextResponse.json(
+        {
+          error: 'Please verify your email address before signing in.',
+          code: 'EMAIL_NOT_VERIFIED',
+        },
+        { status: 403 },
       )
     }
 

@@ -8,6 +8,13 @@
       "when": 1798460269004,
       "tag": "0000_colossal_bloodscream",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798463601000,
+      "tag": "0001_closed_blob",
+      "breakpoints": true
     }
   ]
 }
