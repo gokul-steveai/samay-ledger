@@ -55,7 +55,11 @@ export async function POST(request: Request) {
     const res = NextResponse.json({ user })
     setSessionCookie(res, token, request)
     return res
-  } catch {
-    return NextResponse.json({ error: 'Unable to sign in.' }, { status: 400 })
+  } catch (err) {
+    console.error('[auth/login] unexpected error:', err)
+    return NextResponse.json(
+      { error: 'Unable to sign in right now. Please try again.' },
+      { status: 500 },
+    )
   }
 }

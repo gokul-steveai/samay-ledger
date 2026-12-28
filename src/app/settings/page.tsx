@@ -1,7 +1,7 @@
 'use client'
 
-import { useRef, useState } from 'react'
-import { CloudDownload, CloudUpload, Download, Palette, ShieldCheck, Trash2, Upload } from 'lucide-react'
+import { useRef } from 'react'
+import { Download, Palette, ShieldCheck, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { SCHEDULE_PRESETS } from '@/core/config/defaults'
 import { ALL_ROLES, ROLE_DESCRIPTIONS, ROLE_LABELS, type Role } from '@/core/config/rbac'
@@ -25,10 +25,7 @@ export default function SettingsPage() {
   const setThemeStudioOpen = useChronoStore((s) => s.setThemeStudioOpen)
   const buildBackup = useChronoStore((s) => s.buildBackup)
   const importBackup = useChronoStore((s) => s.importBackup)
-  const pushToCloud = useChronoStore((s) => s.pushToCloud)
-  const pullFromCloud = useChronoStore((s) => s.pullFromCloud)
   const resetAllData = useChronoStore((s) => s.resetAllData)
-  const [syncing, setSyncing] = useState(false)
   const authUser = useAuthStore((s) => s.user)
   const members = useAuthStore((s) => s.members)
   const changeMemberRole = useAuthStore((s) => s.changeMemberRole)
@@ -203,43 +200,13 @@ export default function SettingsPage() {
       <div className="chrono-card space-y-3">
         <div>
           <h2 className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>
-            Data &amp; Database Sync
+            Data &amp; Backup
           </h2>
           <p className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
-            {authUser
-              ? 'Push your local IndexedDB entries to PostgreSQL, or pull your saved database data down.'
-              : 'Sign in first to sync local IndexedDB entries with PostgreSQL.'}
+            Changes are saved automatically to PostgreSQL. Export or import JSON backups anytime.
           </p>
         </div>
         <div className="flex flex-wrap gap-2.5">
-          <button
-            type="button"
-            disabled={!authUser || syncing}
-            onClick={async () => {
-              setSyncing(true)
-              const res = await pushToCloud()
-              setSyncing(false)
-              if (res.ok) toast.success(`Synced ${res.sessions ?? 0} sessions and ${res.leaves ?? 0} leaves to PostgreSQL`)
-              else toast.error(res.error ?? 'Sync failed')
-            }}
-            className="chrono-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium cursor-pointer disabled:opacity-40"
-          >
-            <CloudUpload className="h-3.5 w-3.5" /> {syncing ? 'Syncing...' : 'Sync to Database'}
-          </button>
-          <button
-            type="button"
-            disabled={!authUser || syncing}
-            onClick={async () => {
-              setSyncing(true)
-              const res = await pullFromCloud()
-              setSyncing(false)
-              if (res.ok) toast.success(`Loaded ${res.sessions ?? 0} sessions and ${res.leaves ?? 0} leaves from PostgreSQL`)
-              else toast.error(res.error ?? 'Load failed')
-            }}
-            className="chrono-btn-ghost inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium cursor-pointer disabled:opacity-40"
-          >
-            <CloudDownload className="h-3.5 w-3.5" /> Load from Database
-          </button>
           <button
             type="button"
             disabled={!canExport}

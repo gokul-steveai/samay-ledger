@@ -51,6 +51,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     (publicPath) => pathname === publicPath || pathname.startsWith(`${publicPath}/`),
   )
   const hydrated = useChronoStore((s) => s.hydrated)
+  const syncStatus = useChronoStore((s) => s.syncStatus)
+  const syncError = useChronoStore((s) => s.syncError)
   const sessions = useChronoStore((s) => s.sessions)
   const leaves = useChronoStore((s) => s.leaves)
   const settings = useChronoStore((s) => s.settings)
@@ -400,9 +402,24 @@ export function AppShell({ children }: { children: ReactNode }) {
         }}
       >
         <div className="flex items-center gap-4">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--accent)' }} />
-            IndexedDB · local-first
+          <span
+            className="inline-flex items-center gap-1.5"
+            title={syncError ?? undefined}
+          >
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{
+                background:
+                  syncStatus === 'error' ? '#ef4444' : 'var(--accent)',
+              }}
+            />
+            {syncStatus === 'syncing'
+              ? 'PostgreSQL · syncing...'
+              : syncStatus === 'synced'
+                ? 'PostgreSQL · synced'
+                : syncStatus === 'error'
+                  ? 'PostgreSQL · sync error'
+                  : 'PostgreSQL · connecting...'}
           </span>
           <span>theme:{THEME_PRESETS[settings.themePresetId].id}</span>
           <span>

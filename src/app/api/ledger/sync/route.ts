@@ -1,7 +1,8 @@
 import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 import { AUTH_COOKIE_NAME, verifySessionToken } from '@/adapters/auth/session'
-import { LedgerBackupSchema } from '@/core/schemas/domain'
+import { LedgerBackupSchema, type LeaveType } from '@/core/schemas/domain'
+import { DEFAULT_LEAVE_BALANCES } from '@/core/utils/leaveBalance'
 import { getPool, isDatabaseConfigured } from '@/lib/db'
 
 function toEpochMs(value: Date | string | number): number {
@@ -25,26 +26,44 @@ export async function GET() {
   }
 
   const pool = getPool()
-  const [sessionsRes, leavesRes, digestsRes, settingsRes] = await Promise.all([
-    pool.query(
-      `SELECT id, work_date::text AS work_date, start_at, end_at, duration_minutes, title, category, tags, source, billable, notes, updated_at
-       FROM time_sessions WHERE user_id = $1 ORDER BY start_at DESC`,
-      [user.id],
-    ),
-    pool.query(
-      `SELECT id, start_date::text AS start_date, end_date::text AS end_date, type, hours_credited, note, updated_at
-       FROM leave_entries WHERE user_id = $1 ORDER BY start_date DESC`,
-      [user.id],
-    ),
-    pool.query(
-      `SELECT id, period, recipient, subject, sent_at, status, summary_hash
-       FROM digest_logs WHERE user_id = $1 ORDER BY sent_at DESC LIMIT 100`,
-      [user.id],
-    ),
-    pool.query(`SELECT profile FROM user_settings WHERE user_id = $1 LIMIT 1`, [
-      user.id,
-    ]),
-  ])
+  const [sessionsRes, leavesRes, balancesRes, auditRes, digestsRes, settingsRes] =
+    await Promise.all([
+      pool.query(
+        `SELECT id, work_date::text AS work_date, start_at, end_at, duration_minutes, title, category, tags, source, billable, notes, updated_at
+         FROM time_sessions WHERE user_id = $1 ORDER BY start_at DESC`,
+        [user.id],
+      ),
+      pool.query(
+        `SELECT id, start_date::text AS start_date, end_date::text AS end_date, type, hours_credited, note, updated_at
+         FROM leave_entries WHERE user_id = $1 ORDER BY start_date DESC`,
+        [user.id],
+      ),
+      pool.query(
+        `SELECT leave_type, balance_days FROM leave_balances WHERE user_id = $1`,
+        [user.id],
+      ),
+      pool.query(
+        `SELECT id, leave_type, action, delta_days, balance_before, balance_after, leave_entry_id, reason, created_at
+         FROM leave_audit_logs WHERE user_id = $1 ORDER BY created_at DESC LIMIT 200`,
+        [user.id],
+      ),
+      pool.query(
+        `SELECT id, period, recipient, subject, sent_at, status, summary_hash
+         FROM digest_logs WHERE user_id = $1 ORDER BY sent_at DESC LIMIT 100`,
+        [user.id],
+      ),
+      pool.query(`SELECT profile FROM user_settings WHERE user_id = $1 LIMIT 1`, [
+        user.id,
+      ]),
+    ])
+
+  const leaveBalances = { ...DEFAULT_LEAVE_BALANCES }
+  for (const row of balancesRes.rows) {
+    const key = row.leave_type as LeaveType
+    if (key in leaveBalances) {
+      leaveBalances[key] = Number(row.balance_days)
+    }
+  }
 
   return NextResponse.json({
     sessions: sessionsRes.rows.map((r) => ({
@@ -69,6 +88,18 @@ export async function GET() {
       hoursCredited: Number(r.hours_credited),
       note: r.note,
       updatedAt: toEpochMs(r.updated_at),
+    })),
+    leaveBalances,
+    leaveAuditLogs: auditRes.rows.map((r) => ({
+      id: r.id,
+      leaveType: r.leave_type,
+      action: r.action,
+      deltaDays: Number(r.delta_days),
+      balanceBefore: Number(r.balance_before),
+      balanceAfter: Number(r.balance_after),
+      leaveEntryId: r.leave_entry_id ?? null,
+      reason: r.reason ?? '',
+      createdAt: toEpochMs(r.created_at),
     })),
     digestLogs: digestsRes.rows.map((r) => ({
       id: r.id,
@@ -154,6 +185,45 @@ export async function PUT(request: Request) {
             new Date(l.updatedAt),
           ],
         )
+      }
+
+      if (parsed.data.leaveBalances) {
+        const entries = Object.entries(parsed.data.leaveBalances) as Array<
+          [LeaveType, number]
+        >
+        for (const [leaveType, balanceDays] of entries) {
+          await client.query(
+            `INSERT INTO leave_balances (user_id, leave_type, balance_days, updated_at)
+             VALUES ($1, $2, $3, NOW())
+             ON CONFLICT (user_id, leave_type)
+             DO UPDATE SET balance_days = EXCLUDED.balance_days, updated_at = NOW()`,
+            [user.id, leaveType, balanceDays],
+          )
+        }
+      }
+
+      if (parsed.data.leaveAuditLogs && parsed.data.leaveAuditLogs.length > 0) {
+        for (const log of parsed.data.leaveAuditLogs) {
+          await client.query(
+            `INSERT INTO leave_audit_logs
+               (id, user_id, actor_user_id, leave_type, action, delta_days, balance_before, balance_after, leave_entry_id, reason, created_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+             ON CONFLICT (id) DO NOTHING`,
+            [
+              log.id,
+              user.id,
+              user.id,
+              log.leaveType,
+              log.action,
+              log.deltaDays,
+              log.balanceBefore,
+              log.balanceAfter,
+              log.leaveEntryId ?? null,
+              log.reason ?? '',
+              new Date(log.createdAt),
+            ],
+          )
+        }
       }
 
       for (const d of parsed.data.digestLogs) {

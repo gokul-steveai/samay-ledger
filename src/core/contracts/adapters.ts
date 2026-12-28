@@ -13,10 +13,6 @@ export interface LedgerSnapshot {
   settings: SettingsProfile | null
 }
 
-/**
- * Swappable storage contract.
- * UI and stores depend only on this interface, never directly on IndexedDB or remote APIs.
- */
 export interface LedgerStorageAdapter {
   readonly id: string
   loadSnapshot(): Promise<LedgerSnapshot>

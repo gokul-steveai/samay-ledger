@@ -9,15 +9,26 @@ import { CommandPalette } from '@/components/command/CommandPalette'
 import { ThemeStudioDrawer } from '@/components/layout/ThemeStudioDrawer'
 
 export function AppProviders({ children }: { children: ReactNode }) {
-  const hydrate = useChronoStore((s) => s.hydrate)
+  const pullFromCloud = useChronoStore((s) => s.pullFromCloud)
+  const clearSessionData = useChronoStore((s) => s.clearSessionData)
   const hydrateAuth = useAuthStore((s) => s.hydrate)
+  const authHydrated = useAuthStore((s) => s.hydrated)
+  const authUserId = useAuthStore((s) => s.user?.id ?? null)
   const settings = useChronoStore((s) => s.settings)
   const setCommandOpen = useChronoStore((s) => s.setCommandOpen)
 
   useEffect(() => {
-    void hydrate()
     void hydrateAuth()
-  }, [hydrate, hydrateAuth])
+  }, [hydrateAuth])
+
+  useEffect(() => {
+    if (!authHydrated) return
+    if (authUserId) {
+      void pullFromCloud()
+    } else {
+      clearSessionData()
+    }
+  }, [authHydrated, authUserId, clearSessionData, pullFromCloud])
 
   // Apply Chrono Atelier CSS variables live on <html>
   useEffect(() => {
