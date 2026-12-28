@@ -11,18 +11,38 @@ export interface ClientUser {
   createdAt: number
 }
 
+interface LoginResult {
+  ok: boolean
+  code?: string
+  error?: string
+}
+
+interface SignupResult {
+  ok: boolean
+  requiresVerification?: boolean
+  message?: string
+  previewUrl?: string
+  error?: string
+}
+
 interface AuthState {
   hydrated: boolean
   user: ClientUser | null
   members: ClientUser[]
   hydrate: () => Promise<void>
-  login: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>
+  login: (email: string, password: string) => Promise<LoginResult>
   signup: (input: {
     name: string
     email: string
     password: string
     role: Role
-  }) => Promise<{ ok: boolean; error?: string }>
+  }) => Promise<SignupResult>
+  resendVerification: (email: string) => Promise<{
+    ok: boolean
+    message?: string
+    previewUrl?: string
+    error?: string
+  }>
   logout: () => Promise<void>
   changeMemberRole: (email: string, role: Role) => Promise<{ ok: boolean; error?: string }>
   can: (permission: Permission) => boolean
@@ -61,9 +81,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
     })
-    const data = (await res.json()) as { user?: ClientUser; error?: string }
+    const data = (await res.json()) as {
+      user?: ClientUser
+      code?: string
+      error?: string
+    }
     if (!res.ok || !data.user) {
-      return { ok: false, error: data.error ?? 'Sign in failed' }
+      return {
+        ok: false,
+        code: data.code,
+        error: data.error ?? 'Sign in failed',
+      }
     }
     set({ user: data.user })
     await get().hydrate()
@@ -76,13 +104,40 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
     })
-    const data = (await res.json()) as { user?: ClientUser; error?: string }
-    if (!res.ok || !data.user) {
+    const data = (await res.json()) as {
+      ok?: boolean
+      requiresVerification?: boolean
+      message?: string
+      previewUrl?: string
+      error?: string
+    }
+    if (!res.ok || !data.ok) {
       return { ok: false, error: data.error ?? 'Signup failed' }
     }
-    set({ user: data.user })
-    await get().hydrate()
-    return { ok: true }
+    return {
+      ok: true,
+      requiresVerification: Boolean(data.requiresVerification),
+      message: data.message,
+      previewUrl: data.previewUrl,
+    }
+  },
+
+  async resendVerification(email) {
+    const res = await fetch('/api/auth/resend-verification', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    })
+    const data = (await res.json()) as {
+      ok?: boolean
+      message?: string
+      previewUrl?: string
+      error?: string
+    }
+    if (!res.ok) {
+      return { ok: false, error: data.error ?? 'Unable to resend verification email' }
+    }
+    return { ok: true, message: data.message, previewUrl: data.previewUrl }
   },
 
   async logout() {
@@ -106,8 +161,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   can(permission) {
     const user = get().user
-    // Local-first anonymous mode behaves as owner so day-one usage is never blocked
-    const role: Role = user?.role ?? 'owner'
-    return hasPermission(role, permission)
+    if (!user) return false
+    return hasPermission(user.role, permission)
   },
 }))
