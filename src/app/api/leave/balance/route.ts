@@ -77,7 +77,7 @@ export async function POST(request: Request) {
     const client = await pool.connect()
     try {
       await client.query('BEGIN')
-      const now = Date.now()
+      const now = new Date()
 
       await client.query(
         `INSERT INTO leave_balances (user_id, leave_type, balance_days, updated_at)

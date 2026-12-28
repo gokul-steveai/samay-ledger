@@ -22,20 +22,19 @@ function hashPassword(password) {
 }
 
 async function run() {
-  const connectionString = process.env.DATABASE_URL
+  const connectionString = process.env.DIRECT_URL || process.env.DATABASE_URL
   if (!connectionString) {
-    console.error('ERROR: DATABASE_URL is required to run migrations.')
+    console.error('ERROR: DATABASE_URL (or DIRECT_URL) is required to run migrations.')
     process.exit(1)
   }
 
-  const useSsl =
-    process.env.DATABASE_SSL === 'true' ||
-    (!connectionString.includes('localhost') &&
-      !connectionString.includes('127.0.0.1'))
+  const isLocal =
+    connectionString.includes('localhost') ||
+    connectionString.includes('127.0.0.1')
 
   const pool = new pg.Pool({
     connectionString,
-    ssl: useSsl ? { rejectUnauthorized: true } : false,
+    ssl: isLocal ? false : { rejectUnauthorized: true },
   })
 
   const client = await pool.connect()

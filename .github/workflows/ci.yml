@@ -63,7 +63,6 @@ jobs:
           --health-retries=10
     env:
       DATABASE_URL: postgres://ci_user:ci_password@localhost:5432/chrono_atelier_ci
-      DATABASE_SSL: 'false'
       ROOT_ADMIN_EMAIL: gokul.stevesai@gmail.com
       ROOT_ADMIN_NAME: Gokul
       ROOT_ADMIN_PASSWORD: ci-strong-test-password

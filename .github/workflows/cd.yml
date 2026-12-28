@@ -75,7 +75,6 @@ jobs:
       - name: Apply migrations
         env:
           DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
-          DATABASE_SSL: 'true'
           ROOT_ADMIN_EMAIL: ${{ secrets.ROOT_ADMIN_EMAIL }}
           ROOT_ADMIN_NAME: ${{ secrets.ROOT_ADMIN_NAME }}
           ROOT_ADMIN_PASSWORD: ${{ secrets.ROOT_ADMIN_PASSWORD }}

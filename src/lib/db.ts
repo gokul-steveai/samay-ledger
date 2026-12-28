@@ -5,7 +5,7 @@ const globalForDb = globalThis as unknown as {
 }
 
 export function isDatabaseConfigured(): boolean {
-  return Boolean(process.env.DATABASE_URL && process.env.DATABASE_URL.trim().length > 0)
+  return Boolean(process.env.DATABASE_URL?.trim())
 }
 
 export function getPool(): pg.Pool {
@@ -15,17 +15,16 @@ export function getPool(): pg.Pool {
   }
 
   if (!globalForDb.__chronoPgPool) {
-    const useSsl =
-      process.env.DATABASE_SSL === 'true' ||
-      (!connectionString.includes('localhost') &&
-        !connectionString.includes('127.0.0.1'))
+    const isLocal =
+      connectionString.includes('localhost') ||
+      connectionString.includes('127.0.0.1')
 
     globalForDb.__chronoPgPool = new pg.Pool({
       connectionString,
-      max: Number(process.env.DATABASE_POOL_MAX || 10),
+      max: 10,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,
-      ssl: useSsl ? { rejectUnauthorized: true } : false,
+      ssl: isLocal ? false : { rejectUnauthorized: true },
     })
   }
 

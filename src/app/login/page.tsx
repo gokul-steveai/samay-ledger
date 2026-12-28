@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
-import { ArrowRight, KeyRound, Terminal } from 'lucide-react'
+import { ArrowRight, Terminal } from 'lucide-react'
 import { toast } from 'sonner'
 import { BRAND } from '@/core/config/brand'
 import { useAuthStore } from '@/stores/useAuthStore'
@@ -26,11 +26,6 @@ export default function LoginPage() {
     }
     toast.success('Signed in')
     router.push('/')
-  }
-
-  const fillDemo = (demoEmail: string) => {
-    setEmail(demoEmail)
-    setPassword('chrono123')
   }
 
   return (
@@ -106,31 +101,6 @@ export default function LoginPage() {
             <ArrowRight className="h-4 w-4" />
           </button>
         </form>
-
-        {/* Demo Account Quick Fill */}
-        <div className="mt-6 pt-5 border-t" style={{ borderColor: 'var(--border)' }}>
-          <p className="text-[10px] font-mono-tabular uppercase tracking-wider mb-2.5 flex items-center gap-1.5" style={{ color: 'var(--ink-muted)' }}>
-            <KeyRound className="h-3 w-3" /> demo accounts (password: chrono123)
-          </p>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => fillDemo('owner@chrono.dev')}
-              className="chrono-btn-ghost px-3 py-2 text-xs font-mono-tabular cursor-pointer text-left"
-            >
-              <span className="block font-semibold" style={{ color: 'var(--accent)' }}>owner</span>
-              <span className="opacity-70 truncate block">owner@chrono.dev</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => fillDemo('member@chrono.dev')}
-              className="chrono-btn-ghost px-3 py-2 text-xs font-mono-tabular cursor-pointer text-left"
-            >
-              <span className="block font-semibold" style={{ color: 'var(--covered)' }}>member</span>
-              <span className="opacity-70 truncate block">member@chrono.dev</span>
-            </button>
-          </div>
-        </div>
 
         <p className="mt-6 text-center text-xs" style={{ color: 'var(--ink-muted)' }}>
           New here?{' '}

@@ -4,6 +4,12 @@ import { AUTH_COOKIE_NAME, verifySessionToken } from '@/adapters/auth/session'
 import { LedgerBackupSchema } from '@/core/schemas/domain'
 import { getPool, isDatabaseConfigured } from '@/lib/db'
 
+function toEpochMs(value: Date | string | number): number {
+  if (value instanceof Date) return value.getTime()
+  if (typeof value === 'number') return value
+  return new Date(value).getTime()
+}
+
 export async function GET() {
   if (!isDatabaseConfigured()) {
     return NextResponse.json(
@@ -21,13 +27,13 @@ export async function GET() {
   const pool = getPool()
   const [sessionsRes, leavesRes, digestsRes, settingsRes] = await Promise.all([
     pool.query(
-      `SELECT id, date_key, start_at, end_at, duration_minutes, title, category, tags, source, billable, notes, updated_at
+      `SELECT id, work_date::text AS work_date, start_at, end_at, duration_minutes, title, category, tags, source, billable, notes, updated_at
        FROM time_sessions WHERE user_id = $1 ORDER BY start_at DESC`,
       [user.id],
     ),
     pool.query(
-      `SELECT id, start_date_key, end_date_key, type, hours_credited, note, updated_at
-       FROM leave_entries WHERE user_id = $1 ORDER BY start_date_key DESC`,
+      `SELECT id, start_date::text AS start_date, end_date::text AS end_date, type, hours_credited, note, updated_at
+       FROM leave_entries WHERE user_id = $1 ORDER BY start_date DESC`,
       [user.id],
     ),
     pool.query(
@@ -43,9 +49,9 @@ export async function GET() {
   return NextResponse.json({
     sessions: sessionsRes.rows.map((r) => ({
       id: r.id,
-      dateKey: r.date_key,
-      startAt: Number(r.start_at),
-      endAt: r.end_at === null ? null : Number(r.end_at),
+      dateKey: r.work_date,
+      startAt: toEpochMs(r.start_at),
+      endAt: r.end_at === null ? null : toEpochMs(r.end_at),
       durationMinutes: Number(r.duration_minutes),
       title: r.title,
       category: r.category,
@@ -53,23 +59,23 @@ export async function GET() {
       source: r.source,
       billable: Boolean(r.billable),
       notes: r.notes,
-      updatedAt: Number(r.updated_at),
+      updatedAt: toEpochMs(r.updated_at),
     })),
     leaves: leavesRes.rows.map((r) => ({
       id: r.id,
-      startDateKey: r.start_date_key,
-      endDateKey: r.end_date_key,
+      startDateKey: r.start_date,
+      endDateKey: r.end_date,
       type: r.type,
       hoursCredited: Number(r.hours_credited),
       note: r.note,
-      updatedAt: Number(r.updated_at),
+      updatedAt: toEpochMs(r.updated_at),
     })),
     digestLogs: digestsRes.rows.map((r) => ({
       id: r.id,
       period: r.period,
       recipient: r.recipient,
       subject: r.subject,
-      sentAt: Number(r.sent_at),
+      sentAt: toEpochMs(r.sent_at),
       status: r.status,
       summaryHash: r.summary_hash,
     })),
@@ -112,14 +118,14 @@ export async function PUT(request: Request) {
       for (const s of parsed.data.sessions) {
         await client.query(
           `INSERT INTO time_sessions
-             (id, user_id, date_key, start_at, end_at, duration_minutes, title, category, tags, source, billable, notes, updated_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13)`,
+             (id, user_id, work_date, start_at, end_at, duration_minutes, title, category, tags, source, billable, notes, updated_at)
+           VALUES ($1,$2,$3::date,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13)`,
           [
             s.id,
             user.id,
             s.dateKey,
-            s.startAt,
-            s.endAt,
+            new Date(s.startAt),
+            s.endAt === null ? null : new Date(s.endAt),
             s.durationMinutes,
             s.title,
             s.category,
@@ -127,7 +133,7 @@ export async function PUT(request: Request) {
             s.source,
             s.billable,
             s.notes,
-            s.updatedAt,
+            new Date(s.updatedAt),
           ],
         )
       }
@@ -135,8 +141,8 @@ export async function PUT(request: Request) {
       for (const l of parsed.data.leaves) {
         await client.query(
           `INSERT INTO leave_entries
-             (id, user_id, start_date_key, end_date_key, type, hours_credited, note, updated_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+             (id, user_id, start_date, end_date, type, hours_credited, note, updated_at)
+           VALUES ($1,$2,$3::date,$4::date,$5,$6,$7,$8)`,
           [
             l.id,
             user.id,
@@ -145,7 +151,7 @@ export async function PUT(request: Request) {
             l.type,
             l.hoursCredited,
             l.note,
-            l.updatedAt,
+            new Date(l.updatedAt),
           ],
         )
       }
@@ -161,7 +167,7 @@ export async function PUT(request: Request) {
             d.period,
             d.recipient,
             d.subject,
-            d.sentAt,
+            new Date(d.sentAt),
             d.status,
             d.summaryHash,
           ],
@@ -170,9 +176,9 @@ export async function PUT(request: Request) {
 
       await client.query(
         `INSERT INTO user_settings (user_id, profile, updated_at)
-         VALUES ($1, $2::jsonb, $3)
-         ON CONFLICT (user_id) DO UPDATE SET profile = EXCLUDED.profile, updated_at = EXCLUDED.updated_at`,
-        [user.id, JSON.stringify(parsed.data.settings), Date.now()],
+         VALUES ($1, $2::jsonb, NOW())
+         ON CONFLICT (user_id) DO UPDATE SET profile = EXCLUDED.profile, updated_at = NOW()`,
+        [user.id, JSON.stringify(parsed.data.settings)],
       )
 
       await client.query('COMMIT')
