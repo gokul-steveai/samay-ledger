@@ -1,0 +1,638 @@
+'use client'
+
+import { create } from 'zustand'
+import { createDefaultSettings } from '@/core/config/defaults'
+import { BRAND } from '@/core/config/brand'
+import type { LedgerStorageAdapter } from '@/core/contracts/adapters'
+import { createDefaultStorageAdapter } from '@/adapters/storage/indexedDb'
+import { TabSyncAdapter } from '@/adapters/sync/broadcast'
+import {
+  LedgerBackupSchema,
+  type DateKey,
+  type DigestLog,
+  type LeaveAuditLog,
+  type LeaveBalances,
+  type LeaveEntry,
+  type LeaveType,
+  type LedgerBackup,
+  type SettingsProfile,
+  type TimeSession,
+  type WidgetLayoutItem,
+} from '@/core/schemas/domain'
+import {
+  applyLeaveBalanceTx,
+  countLeaveDays,
+  DEFAULT_LEAVE_BALANCES,
+} from '@/core/utils/leaveBalance'
+import {
+  addDays,
+  createId,
+  getTodayKey,
+  getWeekStartKey,
+} from '@/core/utils/date'
+import { eventBus } from '@/core/utils/eventBus'
+
+let activeAdapter: LedgerStorageAdapter | null = null
+let tabSync: TabSyncAdapter | null = null
+
+function getAdapter(): LedgerStorageAdapter {
+  if (!activeAdapter) activeAdapter = createDefaultStorageAdapter()
+  return activeAdapter
+}
+
+function getTabSync(): TabSyncAdapter {
+  if (!tabSync) tabSync = new TabSyncAdapter()
+  return tabSync
+}
+
+export function setStorageAdapter(adapter: LedgerStorageAdapter): void {
+  activeAdapter = adapter
+}
+
+export interface ChronoState {
+  hydrated: boolean
+  sessions: TimeSession[]
+  leaves: LeaveEntry[]
+  leaveBalances: LeaveBalances
+  leaveAuditLogs: LeaveAuditLog[]
+  digestLogs: DigestLog[]
+  settings: SettingsProfile
+  activeWeekStartKey: DateKey
+  selectedDateKey: DateKey | null
+  commandOpen: boolean
+  themeStudioOpen: boolean
+  lastDeletedSession: TimeSession | null
+
+  // Lifecycle
+  hydrate: () => Promise<void>
+
+  // Navigation
+  shiftWeek: (deltaWeeks: number) => void
+  jumpToToday: () => void
+  selectDate: (key: DateKey | null) => void
+  setCommandOpen: (open: boolean) => void
+  setThemeStudioOpen: (open: boolean) => void
+
+  // Sessions & Live Timer
+  checkInNow: (dateKey?: DateKey, category?: string, title?: string) => Promise<TimeSession>
+  startFromSpecificTime: (input: {
+    dateKey: DateKey
+    startTime: string // "HH:MM"
+    endTime?: string // optional "HH:MM" (omit to run live)
+    category?: string
+    title?: string
+    billable?: boolean
+  }) => Promise<TimeSession>
+  checkOutLive: () => Promise<TimeSession | null>
+  addSession: (input: {
+    dateKey: DateKey
+    durationMinutes: number
+    title: string
+    category: string
+    billable?: boolean
+    notes?: string
+    source?: TimeSession['source']
+    startAt?: number
+  }) => Promise<TimeSession>
+  updateSession: (session: TimeSession) => Promise<void>
+  deleteSession: (id: string) => Promise<TimeSession | null>
+  restoreLastDeletedSession: () => Promise<void>
+  markDayOff: (dateKey: DateKey, hoursCredited: number, note?: string) => Promise<LeaveEntry>
+
+  // Leaves
+  adjustLeaveBalance: (
+    leaveType: LeaveType,
+    deltaDays: number,
+    reason: string,
+  ) => { ok: boolean; error?: string }
+  addLeave: (input: Omit<LeaveEntry, 'id' | 'updatedAt'>) => Promise<LeaveEntry>
+  deleteLeave: (id: string) => Promise<void>
+
+  // Digests
+  recordDigestLog: (log: Omit<DigestLog, 'id'>) => Promise<void>
+
+  // Settings & Customization
+  updateSettings: (patch: Partial<SettingsProfile>) => Promise<void>
+  updateWidgets: (widgets: WidgetLayoutItem[]) => Promise<void>
+  resetAllData: () => Promise<void>
+
+  // Backup / Restore & Cloud Sync
+  buildBackup: () => LedgerBackup
+  importBackup: (rawJson: unknown) => Promise<{ sessions: number; leaves: number }>
+  pushToCloud: () => Promise<{ ok: boolean; sessions?: number; leaves?: number; error?: string }>
+  pullFromCloud: () => Promise<{ ok: boolean; sessions?: number; leaves?: number; error?: string }>
+}
+
+const LEAVE_BAL_KEY = 'chrono-leave-balances-v1'
+const LEAVE_AUDIT_KEY = 'chrono-leave-audit-v1'
+
+function readLocalLeaveState(): { balances: LeaveBalances; auditLogs: LeaveAuditLog[] } {
+  if (typeof window === 'undefined') {
+    return { balances: { ...DEFAULT_LEAVE_BALANCES }, auditLogs: [] }
+  }
+  try {
+    const rawBal = window.localStorage.getItem(LEAVE_BAL_KEY)
+    const rawAudit = window.localStorage.getItem(LEAVE_AUDIT_KEY)
+    return {
+      balances: rawBal
+        ? { ...DEFAULT_LEAVE_BALANCES, ...(JSON.parse(rawBal) as Partial<LeaveBalances>) }
+        : { ...DEFAULT_LEAVE_BALANCES },
+      auditLogs: rawAudit ? (JSON.parse(rawAudit) as LeaveAuditLog[]) : [],
+    }
+  } catch {
+    return { balances: { ...DEFAULT_LEAVE_BALANCES }, auditLogs: [] }
+  }
+}
+
+function writeLocalLeaveState(balances: LeaveBalances, auditLogs: LeaveAuditLog[]): void {
+  if (typeof window === 'undefined') return
+  window.localStorage.setItem(LEAVE_BAL_KEY, JSON.stringify(balances))
+  window.localStorage.setItem(LEAVE_AUDIT_KEY, JSON.stringify(auditLogs.slice(0, 200)))
+}
+
+const initialToday = '2026-01-01'
+
+export const useChronoStore = create<ChronoState>((set, get) => ({
+  hydrated: false,
+  sessions: [],
+  leaves: [],
+  leaveBalances: { ...DEFAULT_LEAVE_BALANCES },
+  leaveAuditLogs: [],
+  digestLogs: [],
+  settings: createDefaultSettings(),
+  activeWeekStartKey: getWeekStartKey(initialToday, 1),
+  selectedDateKey: null,
+  commandOpen: false,
+  themeStudioOpen: false,
+  lastDeletedSession: null,
+
+  async hydrate() {
+    if (typeof window === 'undefined') return
+    const adapter = getAdapter()
+    const snapshot = await adapter.loadSnapshot()
+    const today = getTodayKey()
+    const settings = snapshot.settings ?? createDefaultSettings()
+    const weekStart = getWeekStartKey(today, settings.weekStartsOn)
+
+    const localLeave = readLocalLeaveState()
+    set({
+      hydrated: true,
+      sessions: snapshot.sessions,
+      leaves: snapshot.leaves,
+      leaveBalances: localLeave.balances,
+      leaveAuditLogs: localLeave.auditLogs,
+      digestLogs: snapshot.digestLogs.sort((a, b) => b.sentAt - a.sentAt),
+      settings,
+      activeWeekStartKey: weekStart,
+      selectedDateKey: get().selectedDateKey ?? today,
+    })
+
+    if (!snapshot.settings) {
+      await adapter.saveSettings(settings)
+    }
+
+    const sync = getTabSync()
+    sync.subscribe(async () => {
+      const next = await adapter.loadSnapshot()
+      set({
+        sessions: next.sessions,
+        leaves: next.leaves,
+        digestLogs: next.digestLogs.sort((a, b) => b.sentAt - a.sentAt),
+        settings: next.settings ?? get().settings,
+      })
+    })
+  },
+
+  shiftWeek(deltaWeeks) {
+    set((s) => ({
+      activeWeekStartKey: addDays(s.activeWeekStartKey, deltaWeeks * 7),
+    }))
+  },
+
+  jumpToToday() {
+    const today = getTodayKey()
+    const { settings } = get()
+    set({
+      activeWeekStartKey: getWeekStartKey(today, settings.weekStartsOn),
+      selectedDateKey: today,
+    })
+  },
+
+  selectDate(key) {
+    set({ selectedDateKey: key })
+  },
+
+  setCommandOpen(open) {
+    set({ commandOpen: open })
+  },
+
+  setThemeStudioOpen(open) {
+    set({ themeStudioOpen: open })
+  },
+
+  async checkInNow(dateKey, category, title) {
+    const now = Date.now()
+    const key = dateKey ?? getTodayKey()
+    if (key > getTodayKey()) {
+      throw new Error('Cannot start a session on a future date.')
+    }
+    const existingLive = get().sessions.find((s) => s.endAt === null)
+    if (existingLive) return existingLive
+
+    const { settings } = get()
+    const session: TimeSession = {
+      id: createId(),
+      dateKey: key,
+      startAt: now,
+      endAt: null,
+      durationMinutes: 0,
+      title: title?.trim() || 'Live focus session',
+      category: category ?? settings.categories[0] ?? 'Deep Work',
+      tags: [],
+      source: 'live',
+      billable: false,
+      notes: '',
+      updatedAt: now,
+    }
+    set((s) => ({ sessions: [session, ...s.sessions] }))
+    await getAdapter().saveSession(session)
+    getTabSync().broadcast('timer.changed')
+    eventBus.emit('session.started', { session })
+    return session
+  },
+
+  async startFromSpecificTime(input) {
+    if (input.dateKey > getTodayKey()) {
+      throw new Error('Cannot add time for a future date.')
+    }
+    const [sh = 9, sm = 0] = input.startTime.split(':').map(Number)
+    const parts = input.dateKey.split('-').map(Number)
+    const y = parts[0] ?? 2026
+    const m = parts[1] ?? 1
+    const d = parts[2] ?? 1
+    const startDate = new Date(y, m - 1, d, sh, sm, 0, 0)
+    const startAt = startDate.getTime()
+    const now = Date.now()
+    const category = input.category ?? get().settings.categories[0] ?? 'Deep Work'
+
+    let endAt: number | null = null
+    let durationMinutes = 0
+
+    if (input.endTime && input.endTime.trim().length > 0) {
+      const [eh = 17, em = 0] = input.endTime.split(':').map(Number)
+      const endDate = new Date(y, m - 1, d, eh, em, 0, 0)
+      if (endDate.getTime() <= startAt) {
+        endDate.setDate(endDate.getDate() + 1)
+      }
+      endAt = endDate.getTime()
+      durationMinutes = Math.max(1, Math.round((endAt - startAt) / 60000))
+    } else {
+      // Stop any existing live timer before starting a new backdated live timer
+      const existingLive = get().sessions.find((s) => s.endAt === null)
+      if (existingLive) {
+        await get().checkOutLive()
+      }
+    }
+
+    const session: TimeSession = {
+      id: createId(),
+      dateKey: input.dateKey,
+      startAt,
+      endAt,
+      durationMinutes,
+      title: input.title?.trim() || (endAt ? `${category} session` : `Live from ${input.startTime}`),
+      category,
+      tags: [],
+      source: endAt ? 'manual' : 'live',
+      billable: input.billable ?? false,
+      notes: '',
+      updatedAt: now,
+    }
+    set((s) => ({ sessions: [session, ...s.sessions] }))
+    await getAdapter().saveSession(session)
+    getTabSync().broadcast('timer.changed')
+    eventBus.emit(endAt ? 'session.saved' : 'session.started', { session })
+    return session
+  },
+
+  async checkOutLive() {
+    const live = get().sessions.find((s) => s.endAt === null)
+    if (!live) return null
+    const now = Date.now()
+    const durationMinutes = Math.max(1, Math.round((now - live.startAt) / 60000))
+    const completed: TimeSession = {
+      ...live,
+      endAt: now,
+      durationMinutes,
+      updatedAt: now,
+    }
+    set((s) => ({
+      sessions: s.sessions.map((item) => (item.id === live.id ? completed : item)),
+    }))
+    await getAdapter().saveSession(completed)
+    getTabSync().broadcast('timer.changed')
+    eventBus.emit('session.completed', { session: completed })
+    return completed
+  },
+
+  async addSession(input) {
+    if (input.dateKey > getTodayKey()) {
+      throw new Error('Cannot add time for a future date.')
+    }
+    const now = Date.now()
+    const durationMinutes = Math.max(1, Math.round(input.durationMinutes))
+    const startAt = input.startAt ?? now - durationMinutes * 60000
+    const session: TimeSession = {
+      id: createId(),
+      dateKey: input.dateKey,
+      startAt,
+      endAt: startAt + durationMinutes * 60000,
+      durationMinutes,
+      title: input.title.trim() || `${input.category} session`,
+      category: input.category,
+      tags: [],
+      source: input.source ?? 'manual',
+      billable: input.billable ?? false,
+      notes: input.notes ?? '',
+      updatedAt: now,
+    }
+    set((s) => ({ sessions: [session, ...s.sessions] }))
+    await getAdapter().saveSession(session)
+    getTabSync().broadcast('ledger.changed')
+    eventBus.emit('session.saved', { session })
+    return session
+  },
+
+  async updateSession(session) {
+    const updated = { ...session, updatedAt: Date.now() }
+    set((s) => ({
+      sessions: s.sessions.map((item) => (item.id === updated.id ? updated : item)),
+    }))
+    await getAdapter().saveSession(updated)
+    getTabSync().broadcast('ledger.changed')
+    eventBus.emit('session.saved', { session: updated })
+  },
+
+  async deleteSession(id) {
+    const target = get().sessions.find((s) => s.id === id) ?? null
+    if (!target) return null
+    set((s) => ({
+      sessions: s.sessions.filter((item) => item.id !== id),
+      lastDeletedSession: target,
+    }))
+    await getAdapter().deleteSession(id)
+    getTabSync().broadcast('ledger.changed')
+    eventBus.emit('session.deleted', { id })
+    return target
+  },
+
+  async restoreLastDeletedSession() {
+    const target = get().lastDeletedSession
+    if (!target) return
+    set((s) => ({
+      sessions: [target, ...s.sessions],
+      lastDeletedSession: null,
+    }))
+    await getAdapter().saveSession(target)
+    getTabSync().broadcast('ledger.changed')
+    eventBus.emit('session.saved', { session: target })
+  },
+
+  async markDayOff(dateKey, hoursCredited, note = 'Marked off') {
+    return get().addLeave({
+      startDateKey: dateKey,
+      endDateKey: dateKey,
+      type: 'pto',
+      hoursCredited,
+      note,
+    })
+  },
+
+  adjustLeaveBalance(leaveType, deltaDays, reason) {
+    const result = applyLeaveBalanceTx({
+      balances: get().leaveBalances,
+      leaveType,
+      action: deltaDays >= 0 ? 'credit' : 'debit',
+      deltaDays,
+      reason,
+    })
+    if (!result.ok || !result.audit) {
+      return { ok: false, error: result.error }
+    }
+    const nextLogs = [result.audit, ...get().leaveAuditLogs]
+    set({ leaveBalances: result.balances, leaveAuditLogs: nextLogs })
+    writeLocalLeaveState(result.balances, nextLogs)
+    getTabSync().broadcast('ledger.changed')
+    return { ok: true }
+  },
+
+  async addLeave(input) {
+    const entry: LeaveEntry = {
+      id: createId(),
+      ...input,
+      updatedAt: Date.now(),
+    }
+    const days = countLeaveDays(input.startDateKey, input.endDateKey, input.type)
+    const tx = applyLeaveBalanceTx({
+      balances: get().leaveBalances,
+      leaveType: input.type,
+      action: 'apply',
+      deltaDays: input.type === 'holiday' ? 0 : -days,
+      leaveEntryId: entry.id,
+      reason: input.note || `Applied ${days}d ${input.type.replace('_', ' ')}`,
+    })
+    if (!tx.ok || !tx.audit) {
+      throw new Error(tx.error ?? 'Insufficient leave balance.')
+    }
+    const nextLogs = [tx.audit, ...get().leaveAuditLogs]
+    set((s) => ({
+      leaves: [entry, ...s.leaves],
+      leaveBalances: tx.balances,
+      leaveAuditLogs: nextLogs,
+    }))
+    writeLocalLeaveState(tx.balances, nextLogs)
+    await getAdapter().saveLeave(entry)
+    getTabSync().broadcast('ledger.changed')
+    eventBus.emit('leave.saved', { entry })
+    return entry
+  },
+
+  async deleteLeave(id) {
+    const existing = get().leaves.find((l) => l.id === id)
+    if (!existing) return
+    const refundDays = countLeaveDays(
+      existing.startDateKey,
+      existing.endDateKey,
+      existing.type,
+    )
+    const tx = applyLeaveBalanceTx({
+      balances: get().leaveBalances,
+      leaveType: existing.type,
+      action: 'cancel',
+      deltaDays: existing.type === 'holiday' ? 0 : refundDays,
+      leaveEntryId: existing.id,
+      reason: `Cancelled ${refundDays}d ${existing.type.replace('_', ' ')}`,
+    })
+    const nextLogs = tx.audit ? [tx.audit, ...get().leaveAuditLogs] : get().leaveAuditLogs
+    set((s) => ({
+      leaves: s.leaves.filter((l) => l.id !== id),
+      leaveBalances: tx.balances,
+      leaveAuditLogs: nextLogs,
+    }))
+    writeLocalLeaveState(tx.balances, nextLogs)
+    await getAdapter().deleteLeave(id)
+    getTabSync().broadcast('ledger.changed')
+    eventBus.emit('leave.deleted', { id })
+  },
+
+  async recordDigestLog(input) {
+    const log: DigestLog = { id: createId(), ...input }
+    set((s) => ({ digestLogs: [log, ...s.digestLogs] }))
+    await getAdapter().saveDigestLog(log)
+  },
+
+  async updateSettings(patch) {
+    const current = get().settings
+    const next: SettingsProfile = {
+      ...current,
+      ...patch,
+      updatedAt: Date.now(),
+    }
+    set({
+      settings: next,
+      activeWeekStartKey:
+        patch.weekStartsOn !== undefined && patch.weekStartsOn !== current.weekStartsOn
+          ? getWeekStartKey(get().selectedDateKey ?? getTodayKey(), patch.weekStartsOn)
+          : get().activeWeekStartKey,
+    })
+    await getAdapter().saveSettings(next)
+    getTabSync().broadcast('ledger.changed')
+    eventBus.emit('settings.updated', { settings: next })
+  },
+
+  async updateWidgets(widgets) {
+    await get().updateSettings({ widgets })
+  },
+
+  async resetAllData() {
+    const fresh = createDefaultSettings()
+    await getAdapter().clearAll()
+    await getAdapter().saveSettings(fresh)
+    const today = getTodayKey()
+    set({
+      sessions: [],
+      leaves: [],
+      digestLogs: [],
+      settings: fresh,
+      activeWeekStartKey: getWeekStartKey(today, fresh.weekStartsOn),
+      selectedDateKey: today,
+      lastDeletedSession: null,
+    })
+    getTabSync().broadcast('ledger.changed')
+  },
+
+  buildBackup() {
+    const { sessions, leaves, leaveBalances, leaveAuditLogs, digestLogs, settings } = get()
+    return {
+      schemaVersion: BRAND.schemaVersion,
+      exportedAt: Date.now(),
+      app: BRAND.name,
+      sessions,
+      leaves,
+      leaveBalances,
+      leaveAuditLogs,
+      digestLogs,
+      settings,
+    }
+  },
+
+  async importBackup(rawJson) {
+    const parsed = LedgerBackupSchema.parse(rawJson)
+    await getAdapter().replaceAll(parsed)
+    const today = getTodayKey()
+    const nextBalances = parsed.leaveBalances ?? { ...DEFAULT_LEAVE_BALANCES }
+    const nextAudit = parsed.leaveAuditLogs ?? []
+    writeLocalLeaveState(nextBalances, nextAudit)
+    set({
+      sessions: parsed.sessions,
+      leaves: parsed.leaves,
+      leaveBalances: nextBalances,
+      leaveAuditLogs: nextAudit,
+      digestLogs: parsed.digestLogs,
+      settings: parsed.settings,
+      activeWeekStartKey: getWeekStartKey(today, parsed.settings.weekStartsOn),
+    })
+    getTabSync().broadcast('ledger.changed')
+    eventBus.emit('data.imported', {
+      sessionCount: parsed.sessions.length,
+      leaveCount: parsed.leaves.length,
+    })
+    return {
+      sessions: parsed.sessions.length,
+      leaves: parsed.leaves.length,
+    }
+  },
+
+  async pushToCloud() {
+    try {
+      const backup = get().buildBackup()
+      const res = await fetch('/api/ledger/sync', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(backup),
+      })
+      const data = (await res.json()) as {
+        ok?: boolean
+        sessions?: number
+        leaves?: number
+        error?: string
+      }
+      if (!res.ok) {
+        return { ok: false, error: data.error ?? 'Failed to sync to PostgreSQL.' }
+      }
+      return { ok: true, sessions: data.sessions, leaves: data.leaves }
+    } catch {
+      return { ok: false, error: 'Network error while syncing to database.' }
+    }
+  },
+
+  async pullFromCloud() {
+    try {
+      const res = await fetch('/api/ledger/sync', { cache: 'no-store' })
+      const data = (await res.json()) as {
+        sessions?: TimeSession[]
+        leaves?: LeaveEntry[]
+        digestLogs?: DigestLog[]
+        settings?: SettingsProfile | null
+        error?: string
+      }
+      if (!res.ok) {
+        return { ok: false, error: data.error ?? 'Failed to load from PostgreSQL.' }
+      }
+      const nextSessions = data.sessions ?? []
+      const nextLeaves = data.leaves ?? []
+      const nextDigests = data.digestLogs ?? []
+      const nextSettings = data.settings ?? get().settings
+      await getAdapter().replaceAll({
+        schemaVersion: BRAND.schemaVersion,
+        exportedAt: Date.now(),
+        app: BRAND.name,
+        sessions: nextSessions,
+        leaves: nextLeaves,
+        leaveBalances: get().leaveBalances,
+        leaveAuditLogs: get().leaveAuditLogs,
+        digestLogs: nextDigests,
+        settings: nextSettings,
+      })
+      set({
+        sessions: nextSessions,
+        leaves: nextLeaves,
+        digestLogs: nextDigests,
+        settings: nextSettings,
+      })
+      return { ok: true, sessions: nextSessions.length, leaves: nextLeaves.length }
+    } catch {
+      return { ok: false, error: 'Network error while loading from database.' }
+    }
+  },
+}))

@@ -1,0 +1,115 @@
+import { randomBytes, scryptSync } from 'node:crypto'
+import { readdir, readFile } from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import pg from 'pg'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const MIGRATIONS_DIR = path.resolve(__dirname, '../db/migrations')
+const MIN_ADMIN_PASSWORD_LENGTH = 8
+
+const ROOT_ADMIN_EMAIL = (
+  process.env.ROOT_ADMIN_EMAIL || 'gokul.stevesai@gmail.com'
+)
+  .trim()
+  .toLowerCase()
+const ROOT_ADMIN_NAME = process.env.ROOT_ADMIN_NAME || 'Gokul'
+
+function hashPassword(password) {
+  const salt = randomBytes(16).toString('hex')
+  const derived = scryptSync(password, salt, 64).toString('hex')
+  return `${salt}:${derived}`
+}
+
+async function run() {
+  const connectionString = process.env.DATABASE_URL
+  if (!connectionString) {
+    console.error('ERROR: DATABASE_URL is required to run migrations.')
+    process.exit(1)
+  }
+
+  const useSsl =
+    process.env.DATABASE_SSL === 'true' ||
+    (!connectionString.includes('localhost') &&
+      !connectionString.includes('127.0.0.1'))
+
+  const pool = new pg.Pool({
+    connectionString,
+    ssl: useSsl ? { rejectUnauthorized: true } : false,
+  })
+
+  const client = await pool.connect()
+  try {
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version TEXT PRIMARY KEY,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `)
+
+    const files = (await readdir(MIGRATIONS_DIR))
+      .filter((f) => f.endsWith('.sql'))
+      .sort()
+
+    for (const file of files) {
+      const check = await client.query(
+        'SELECT 1 FROM schema_migrations WHERE version = $1',
+        [file],
+      )
+      if (check.rowCount && check.rowCount > 0) {
+        console.log(`[skip] ${file}`)
+        continue
+      }
+
+      const sql = await readFile(path.join(MIGRATIONS_DIR, file), 'utf8')
+      await client.query('BEGIN')
+      try {
+        await client.query(sql)
+        await client.query(
+          'INSERT INTO schema_migrations (version) VALUES ($1)',
+          [file],
+        )
+        await client.query('COMMIT')
+        console.log(`[applied] ${file}`)
+      } catch (err) {
+        await client.query('ROLLBACK')
+        throw err
+      }
+    }
+
+    const existingAdmin = await client.query(
+      'SELECT id FROM users WHERE email = $1',
+      [ROOT_ADMIN_EMAIL],
+    )
+    if (existingAdmin.rowCount === 0) {
+      const adminPassword = process.env.ROOT_ADMIN_PASSWORD
+      if (!adminPassword || adminPassword.length < MIN_ADMIN_PASSWORD_LENGTH) {
+        console.warn(
+          `[warn] ROOT_ADMIN_PASSWORD must be at least ${MIN_ADMIN_PASSWORD_LENGTH} characters; skipping initial seed for ${ROOT_ADMIN_EMAIL}.`,
+        )
+      } else {
+        await client.query(
+          `INSERT INTO users (id, name, email, password_hash, role, is_root_admin)
+           VALUES ($1, $2, $3, $4, 'admin', TRUE)`,
+          [
+            'usr_root_admin',
+            ROOT_ADMIN_NAME,
+            ROOT_ADMIN_EMAIL,
+            hashPassword(adminPassword),
+          ],
+        )
+        console.log(`[seeded] root admin -> ${ROOT_ADMIN_EMAIL}`)
+      }
+    } else {
+      console.log(`[ok] root admin already exists -> ${ROOT_ADMIN_EMAIL}`)
+    }
+  } finally {
+    client.release()
+    await pool.end()
+  }
+}
+
+run().catch((err) => {
+  console.error('Migration failed:', err)
+  process.exit(1)
+})

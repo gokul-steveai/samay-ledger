@@ -1,0 +1,16 @@
+{
+  "name": "Chrono Atelier",
+  "short_name": "Chrono",
+  "description": "Modular Time Intelligence & Work Operating System",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090C12",
+  "theme_color": "#5CE6A0",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
