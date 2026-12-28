@@ -5,15 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1798459165428,
-      "tag": "0000_bent_zombie",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1798459565233,
-      "tag": "0001_striped_psynapse",
+      "when": 1798460269004,
+      "tag": "0000_colossal_bloodscream",
       "breakpoints": true
     }
   ]

@@ -1,5 +1,5 @@
 {
-  "id": "4150d2d8-91e8-4f69-9825-41e436374c7b",
+  "id": "884dd77b-5c35-4008-8e68-c20a91724c5b",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -303,15 +303,15 @@
           "primaryKey": false,
           "notNull": true
         },
-        "start_date_key": {
-          "name": "start_date_key",
-          "type": "text",
+        "start_date": {
+          "name": "start_date",
+          "type": "date",
           "primaryKey": false,
           "notNull": true
         },
-        "end_date_key": {
-          "name": "end_date_key",
-          "type": "text",
+        "end_date": {
+          "name": "end_date",
+          "type": "date",
           "primaryKey": false,
           "notNull": true
         },
@@ -360,13 +360,13 @@
               "nulls": "last"
             },
             {
-              "expression": "start_date_key",
+              "expression": "start_date",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             },
             {
-              "expression": "end_date_key",
+              "expression": "end_date",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -415,9 +415,9 @@
           "primaryKey": false,
           "notNull": true
         },
-        "date_key": {
-          "name": "date_key",
-          "type": "text",
+        "work_date": {
+          "name": "work_date",
+          "type": "date",
           "primaryKey": false,
           "notNull": true
         },
@@ -505,7 +505,7 @@
               "nulls": "last"
             },
             {
-              "expression": "date_key",
+              "expression": "work_date",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

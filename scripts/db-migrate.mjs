@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const MIGRATIONS_DIR = path.resolve(__dirname, '../db/migrations')
+const MIGRATIONS_DIR = path.resolve(__dirname, '../db/migrations/drizzle')
 const MIN_ADMIN_PASSWORD_LENGTH = 8
 
 const ROOT_ADMIN_EMAIL = (
