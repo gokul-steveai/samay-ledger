@@ -1,4 +1,4 @@
-import { randomBytes, scryptSync } from 'node:crypto'
+import { randomBytes, randomUUID, scryptSync } from 'node:crypto'
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -31,10 +31,16 @@ async function run() {
   const isLocal =
     connectionString.includes('localhost') ||
     connectionString.includes('127.0.0.1')
+  const isSupabase =
+    connectionString.includes('.supabase.co') ||
+    connectionString.includes('.supabase.com')
+  const hasCustomCa = Boolean(process.env.NODE_EXTRA_CA_CERTS?.trim())
 
   const pool = new pg.Pool({
     connectionString,
-    ssl: isLocal ? false : { rejectUnauthorized: true },
+    ssl: isLocal
+      ? false
+      : { rejectUnauthorized: !(isSupabase && !hasCustomCa) },
   })
 
   const client = await pool.connect()
@@ -91,7 +97,7 @@ async function run() {
           `INSERT INTO users (id, name, email, password_hash, role, is_root_admin)
            VALUES ($1, $2, $3, $4, 'admin', TRUE)`,
           [
-            'usr_root_admin',
+            randomUUID(),
             ROOT_ADMIN_NAME,
             ROOT_ADMIN_EMAIL,
             hashPassword(adminPassword),
