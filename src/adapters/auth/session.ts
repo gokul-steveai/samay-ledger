@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import type { NextResponse } from 'next/server'
 import { z } from 'zod'
 import type { Role } from '@/core/config/rbac'
@@ -24,12 +24,7 @@ export interface AuthUser {
   createdAt: number
 }
 
-interface StoredUser extends AuthUser {
-  passwordHash: string
-}
-
 const globalState = globalThis as unknown as {
-  __chronoUsers?: Map<string, StoredUser>
   __chronoDevSecret?: string
 }
 
@@ -133,91 +128,5 @@ export function verifySessionToken(token: string | undefined): AuthUser | null {
     }
   } catch {
     return null
-  }
-}
-
-function shouldSeedDemoAccounts(): boolean {
-  return (
-    process.env.NODE_ENV !== 'production' ||
-    process.env.ENABLE_DEMO_ACCOUNTS === 'true'
-  )
-}
-
-function getUserMap(): Map<string, StoredUser> {
-  if (!globalState.__chronoUsers) {
-    const map = new Map<string, StoredUser>()
-    if (shouldSeedDemoAccounts()) {
-      const demoOwner: StoredUser = {
-        id: 'usr_owner_demo',
-        name: 'Alex Morgan',
-        email: 'owner@chrono.dev',
-        role: 'owner',
-        createdAt: Date.now(),
-        passwordHash: hashPassword('chrono123'),
-      }
-      const demoMember: StoredUser = {
-        id: 'usr_member_demo',
-        name: 'Sam Rivera',
-        email: 'member@chrono.dev',
-        role: 'member',
-        createdAt: Date.now(),
-        passwordHash: hashPassword('chrono123'),
-      }
-      map.set(demoOwner.email, demoOwner)
-      map.set(demoMember.email, demoMember)
-    }
-    globalState.__chronoUsers = map
-  }
-  return globalState.__chronoUsers
-}
-
-export function findUserByEmail(email: string): StoredUser | null {
-  return getUserMap().get(email.trim().toLowerCase()) ?? null
-}
-
-export function registerUser(input: {
-  name: string
-  email: string
-  password: string
-  role?: Role
-}): AuthUser {
-  const normalized = input.email.trim().toLowerCase()
-  const map = getUserMap()
-  if (map.has(normalized)) {
-    throw new Error('EMAIL_EXISTS')
-  }
-  const user: StoredUser = {
-    id: randomUUID(),
-    name: input.name.trim(),
-    email: normalized,
-    role: input.role ?? 'member',
-    createdAt: Date.now(),
-    passwordHash: hashPassword(input.password),
-  }
-  map.set(normalized, user)
-  return toPublicUser(user)
-}
-
-export function listPublicUsers(): AuthUser[] {
-  return Array.from(getUserMap().values()).map(toPublicUser)
-}
-
-export function updateUserRole(email: string, role: Role): AuthUser | null {
-  const normalized = email.trim().toLowerCase()
-  const map = getUserMap()
-  const existing = map.get(normalized)
-  if (!existing) return null
-  const updated: StoredUser = { ...existing, role }
-  map.set(normalized, updated)
-  return toPublicUser(updated)
-}
-
-export function toPublicUser(user: StoredUser): AuthUser {
-  return {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    role: user.role,
-    createdAt: user.createdAt,
   }
 }

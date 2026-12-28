@@ -24,12 +24,6 @@ export class ConsolePreviewEmailAdapter implements EmailProviderAdapter {
 }
 
 export function resolveEmailAdapter(): EmailProviderAdapter {
-  const provider = (process.env.EMAIL_PROVIDER || 'preview').toLowerCase()
-  if (provider === 'gmail') {
-    const gmailCfg = getGmailConfig()
-    if (gmailCfg) {
-      return new GmailSmtpAdapter(gmailCfg)
-    }
-  }
-  return new ConsolePreviewEmailAdapter()
+  const gmailCfg = getGmailConfig()
+  return gmailCfg ? new GmailSmtpAdapter(gmailCfg) : new ConsolePreviewEmailAdapter()
 }

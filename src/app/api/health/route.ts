@@ -5,8 +5,8 @@ import { getGmailConfig } from '@/adapters/email/gmail'
 import { getPool, isDatabaseConfigured } from '@/lib/db'
 
 export async function GET() {
-  const emailProvider = process.env.EMAIL_PROVIDER || 'preview'
   const dbConfigured = isDatabaseConfigured()
+  const emailConfigured = Boolean(getGmailConfig())
   let dbConnected = false
 
   if (dbConfigured) {
@@ -21,18 +21,14 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     app: BRAND.name,
-    database: dbConfigured ? 'postgres' : 'local-only',
+    database: 'postgres',
     dbConfigured,
     dbConnected,
     rootAdminEmail: ROOT_ADMIN_EMAIL,
-    aiProvider: process.env.AI_PROVIDER || 'offline',
-    aiConfigured: Boolean(
-      process.env.GEMINI_API_KEY ||
-        process.env.OPENAI_API_KEY ||
-        process.env.ANTHROPIC_API_KEY,
-    ),
-    emailProvider,
-    emailConfigured: emailProvider === 'gmail' && Boolean(getGmailConfig()),
+    aiProvider: 'offline',
+    aiConfigured: false,
+    emailProvider: emailConfigured ? 'gmail' : 'preview',
+    emailConfigured,
     timestamp: new Date().toISOString(),
   })
 }

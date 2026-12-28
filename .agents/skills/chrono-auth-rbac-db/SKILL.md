@@ -20,8 +20,8 @@ description: Use whenever editing authentication, RBAC, PostgreSQL schema/migrat
 - Apply `checkRateLimit()` from `src/lib/rateLimit.ts` to AI, email, and verification routes.
 
 ## PostgreSQL Rules
-- Schema changes go in a new numbered SQL file under `app/db/migrations/` (never edit applied migrations).
-- Use parameterized queries (`$1, $2, ...`) exclusively and wrap multi-table writes in `BEGIN` / `COMMIT` / `ROLLBACK`.
+- **Single Migration Tool (Drizzle Kit Only):** Edit `src/db/schema.ts` as the sole source of truth, then run `pnpm db:generate` (CI/prod) or `pnpm db:push` (local dev). Never hand-write duplicate SQL migration files.
+- Use parameterized queries (`$1, $2, ...`) or Drizzle query builders exclusively and wrap multi-table writes in `BEGIN` / `COMMIT` / `ROLLBACK` / `db.transaction()`.
 - Never hardcode passwords (`ROOT_ADMIN_PASSWORD` and `AUTH_SECRET` come strictly from env).
 
 ## Email (Gmail SMTP)

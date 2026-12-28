@@ -21,8 +21,6 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: pnpm/action-setup@v6
-        with:
-          version: 10
 
       - uses: actions/setup-node@v4
         with:
@@ -63,7 +61,6 @@ jobs:
           --health-retries=10
     env:
       DATABASE_URL: postgres://ci_user:ci_password@localhost:5432/chrono_atelier_ci
-      DATABASE_SSL: 'false'
       ROOT_ADMIN_EMAIL: gokul.stevesai@gmail.com
       ROOT_ADMIN_NAME: Gokul
       ROOT_ADMIN_PASSWORD: ci-strong-test-password
@@ -71,8 +68,6 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: pnpm/action-setup@v6
-        with:
-          version: 10
 
       - uses: actions/setup-node@v4
         with:
