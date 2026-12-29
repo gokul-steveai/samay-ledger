@@ -8,6 +8,7 @@ import {
 } from '@/adapters/auth/session'
 import {
   repoFindUserByEmail,
+  repoGetUserOrganizationId,
   repoListPublicUsers,
   repoUpdateUserRole,
 } from '@/adapters/auth/repository'
@@ -21,7 +22,7 @@ export async function GET() {
     return NextResponse.json({ user: null, members: [] })
   }
   const members = hasPermission(user.role, 'members:manage')
-    ? await repoListPublicUsers()
+    ? await repoListPublicUsers(await repoGetUserOrganizationId(user.id))
     : []
   return NextResponse.json({ user, members })
 }
@@ -68,7 +69,8 @@ export async function PATCH(request: Request) {
 
     const updated = await repoUpdateUserRole(parsed.data.email, parsed.data.role)
     return NextResponse.json({ user: updated })
-  } catch {
-    return NextResponse.json({ error: 'Malformed JSON body' }, { status: 400 })
+  } catch (err) {
+    console.error('[auth/me] role update failed:', err)
+    return NextResponse.json({ error: 'Unable to update member role.' }, { status: 500 })
   }
 }

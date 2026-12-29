@@ -20,6 +20,17 @@ export const API_ROUTES = {
   AUTH_LOGOUT: '/api/auth/logout',
   AUTH_ME: '/api/auth/me',
   LEDGER_SYNC: '/api/ledger/sync',
+  ADMIN_TIME_SUMMARY: '/api/admin/time-summary',
+  ADMIN_TIMESHEETS: '/api/admin/timesheets',
+  ADMIN_USERS: '/api/admin/users',
+  ADMIN_POLICIES: '/api/admin/policies',
+  ADMIN_LEAVES: '/api/admin/leaves',
+  ADMIN_ORGANIZATIONS: '/api/admin/organizations',
+  ADMIN_INVITATIONS: '/api/admin/invitations',
+  ADMIN_HOLIDAYS: '/api/admin/holidays',
+  ADMIN_AUDIT_LOGS: '/api/admin/audit-logs',
+  CRON_LEAVE_ACCRUAL: '/api/cron/leave-accrual',
+  AUTH_INVITE: '/api/auth/invite',
 } as const
 
 export const STORAGE_KEYS = {

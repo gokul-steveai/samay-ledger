@@ -15,6 +15,34 @@
       "when": 1798463601000,
       "tag": "0001_closed_blob",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798520562880,
+      "tag": "0002_funny_lucky_pierre",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798520814159,
+      "tag": "0003_optimal_sue_storm",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798548029780,
+      "tag": "0004_stormy_talon",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798548915635,
+      "tag": "0005_worried_edwin_jarvis",
+      "breakpoints": true
     }
   ]
 }

@@ -193,7 +193,8 @@ export async function POST(request: Request) {
     return NextResponse.json(result, {
       status: result.status === 'failed' ? 502 : 200,
     })
-  } catch {
-    return NextResponse.json({ error: 'Unable to send digest' }, { status: 400 })
+  } catch (err) {
+    console.error('[email/send-digest] failed:', err)
+    return NextResponse.json({ error: 'Unable to send digest' }, { status: 500 })
   }
 }

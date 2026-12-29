@@ -53,7 +53,8 @@ export async function POST(request: Request) {
       message: GENERIC_MESSAGE,
       ...(delivery.previewUrl ? { previewUrl: delivery.previewUrl } : {}),
     })
-  } catch {
+  } catch (err) {
+    console.error('[auth/resend-verification] failed:', err)
     return NextResponse.json(
       { error: 'Unable to send verification email.' },
       { status: 500 },

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 
 const AUTH_COOKIE_NAME = 'chrono_session'
-const PUBLIC_PATHS = ['/login', '/signup', '/verify-email']
+const PUBLIC_PATHS = ['/login', '/signup', '/verify-email', '/invite']
 
 function isPublicPath(pathname: string): boolean {
   return PUBLIC_PATHS.some(

@@ -42,7 +42,7 @@ const NAV_ITEMS = [
   { href: ROUTES.SETTINGS, label: NAV_LABELS.SETTINGS, slug: 'settings', icon: Settings },
 ]
 
-const PUBLIC_AUTH_PATHS = ['/login', '/signup', '/verify-email']
+const PUBLIC_AUTH_PATHS = ['/login', '/signup', '/verify-email', '/invite']
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname()

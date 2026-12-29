@@ -82,6 +82,46 @@ async function run() {
       }
     }
 
+    const defaultOrgSlug = 'default'
+    const defaultOrgName = process.env.DEFAULT_ORG_NAME || 'Default Organization'
+    let orgRes = await client.query(
+      'SELECT id FROM organizations WHERE slug = $1 LIMIT 1',
+      [defaultOrgSlug],
+    )
+    let defaultOrgId = orgRes.rows[0]?.id
+    if (!defaultOrgId) {
+      defaultOrgId = randomUUID()
+      await client.query(
+        `INSERT INTO organizations (id, name, slug) VALUES ($1, $2, $3)`,
+        [defaultOrgId, defaultOrgName, defaultOrgSlug],
+      )
+      console.log(`[seeded] default organization -> ${defaultOrgName}`)
+    }
+
+    await client.query(
+      `INSERT INTO organization_work_policies (organization_id)
+       VALUES ($1)
+       ON CONFLICT (organization_id) DO NOTHING`,
+      [defaultOrgId],
+    )
+
+    const defaultAccrualPolicies = [
+      ['pto', 'monthly', 1.5, 18, 5],
+      ['sick', 'monthly', 1, 12, 0],
+    ]
+    for (const [leaveType, frequency, rate, annualCap, carryForward] of defaultAccrualPolicies) {
+      await client.query(
+        `INSERT INTO leave_accrual_policies
+           (organization_id, leave_type, accrual_frequency, accrual_days_per_month, annual_cap_days, carry_forward_limit_days)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (organization_id, leave_type) DO NOTHING`,
+        [defaultOrgId, leaveType, frequency, rate, annualCap, carryForward],
+      )
+    }
+    await client.query(
+      `DELETE FROM leave_accrual_policies WHERE leave_type IN ('half_day', 'holiday')`,
+    )
+
     const existingAdmin = await client.query(
       'SELECT id FROM users WHERE email = $1',
       [ROOT_ADMIN_EMAIL],
@@ -94,10 +134,11 @@ async function run() {
         )
       } else {
         await client.query(
-          `INSERT INTO users (id, name, email, password_hash, role, is_root_admin, email_verified_at)
-           VALUES ($1, $2, $3, $4, 'admin', TRUE, NOW())`,
+          `INSERT INTO users (id, organization_id, name, email, password_hash, role, is_root_admin, email_verified_at)
+           VALUES ($1, $2, $3, $4, $5, 'admin', TRUE, NOW())`,
           [
             randomUUID(),
+            defaultOrgId,
             ROOT_ADMIN_NAME,
             ROOT_ADMIN_EMAIL,
             hashPassword(adminPassword),
@@ -108,11 +149,71 @@ async function run() {
     } else {
       await client.query(
         `UPDATE users
-         SET email_verified_at = COALESCE(email_verified_at, NOW())
+         SET email_verified_at = COALESCE(email_verified_at, NOW()),
+             organization_id = COALESCE(organization_id, $1)
          WHERE is_root_admin = TRUE`,
+        [defaultOrgId],
       )
       console.log(`[ok] root admin already exists -> ${ROOT_ADMIN_EMAIL}`)
     }
+
+    await client.query(
+      `UPDATE users SET organization_id = $1 WHERE organization_id IS NULL`,
+      [defaultOrgId],
+    )
+
+    // Backfill existing leave_audit_logs and digest_logs into unified audit_logs (idempotent)
+    await client.query(
+      `INSERT INTO audit_logs
+         (id, organization_id, category, action, actor_user_id, target_user_id, entity_type, entity_id, summary, metadata, created_at)
+       SELECT
+         la.id,
+         COALESCE(u.organization_id, $1),
+         'leave',
+         'leave.' || la.action,
+         la.actor_user_id,
+         la.user_id,
+         'leave_entry',
+         la.leave_entry_id,
+         COALESCE(NULLIF(la.reason, ''), 'Leave ' || la.action || ' (' || la.delta_days || 'd ' || la.leave_type || ')'),
+         jsonb_build_object(
+           'leaveType', la.leave_type,
+           'deltaDays', la.delta_days,
+           'balanceBefore', la.balance_before,
+           'balanceAfter', la.balance_after
+         ),
+         la.created_at
+       FROM leave_audit_logs la
+       LEFT JOIN users u ON u.id = la.user_id
+       ON CONFLICT (id) DO NOTHING`,
+      [defaultOrgId],
+    )
+
+    await client.query(
+      `INSERT INTO audit_logs
+         (id, organization_id, category, action, actor_user_id, target_user_id, entity_type, entity_id, summary, metadata, created_at)
+       SELECT
+         dl.id,
+         COALESCE(u.organization_id, $1),
+         'email',
+         'email.' || dl.status,
+         dl.user_id,
+         dl.user_id,
+         'digest_log',
+         dl.id,
+         dl.subject || ' -> ' || dl.recipient,
+         jsonb_build_object(
+           'period', dl.period,
+           'recipient', dl.recipient,
+           'status', dl.status,
+           'summaryHash', dl.summary_hash
+         ),
+         dl.sent_at
+       FROM digest_logs dl
+       LEFT JOIN users u ON u.id = dl.user_id
+       ON CONFLICT (id) DO NOTHING`,
+      [defaultOrgId],
+    )
   } finally {
     client.release()
     await pool.end()

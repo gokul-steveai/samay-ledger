@@ -38,6 +38,7 @@ export function DayDetailPanel({
   onClose: () => void
 }) {
   const sessions = useChronoStore((s) => s.sessions)
+  const leaves = useChronoStore((s) => s.leaves)
   const settings = useChronoStore((s) => s.settings)
   const checkInNow = useChronoStore((s) => s.checkInNow)
   const startFromSpecificTime = useChronoStore((s) => s.startFromSpecificTime)
@@ -45,7 +46,9 @@ export function DayDetailPanel({
   const addSession = useChronoStore((s) => s.addSession)
   const deleteSession = useChronoStore((s) => s.deleteSession)
   const restoreLastDeletedSession = useChronoStore((s) => s.restoreLastDeletedSession)
+  const addLeave = useChronoStore((s) => s.addLeave)
   const markDayOff = useChronoStore((s) => s.markDayOff)
+  const deleteLeave = useChronoStore((s) => s.deleteLeave)
   const canWrite = useAuthStore((s) => s.can('sessions:write'))
 
   const [mode, setMode] = useState<'none' | 'manual' | 'time'>('none')
@@ -57,6 +60,10 @@ export function DayDetailPanel({
   const [billable, setBillable] = useState(false)
 
   const daySessions: TimeSession[] = sessions.filter((s) => s.dateKey === dateKey)
+  const dayLeaves = leaves.filter(
+    (l) => l.startDateKey <= dateKey && l.endDateKey >= dateKey,
+  )
+  const hasLeave = dayLeaves.length > 0
   const liveSession = sessions.find((s) => s.endAt === null)
   const todayKey = getTodayKey()
   const isToday = dateKey === todayKey
@@ -117,6 +124,23 @@ export function DayDetailPanel({
       toast.success(`${formatDayHeading(dateKey)} marked off`)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to mark day off')
+    }
+  }
+
+  const handleMarkHalfDay = async () => {
+    const fullHrs = effectiveTargetMinutes > 0 ? effectiveTargetMinutes / 60 : 8
+    const halfHrs = Math.round((fullHrs / 2) * 100) / 100
+    try {
+      await addLeave({
+        startDateKey: dateKey,
+        endDateKey: dateKey,
+        type: 'half_day',
+        hoursCredited: halfHrs,
+        note: 'Half day (0.5d PTO)',
+      })
+      toast.success(`${formatDayHeading(dateKey)} marked half day (${halfHrs}h credited, 0.5d PTO)`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to mark half day')
     }
   }
 
@@ -204,10 +228,21 @@ export function DayDetailPanel({
               </button>
               <button
                 type="button"
-                onClick={handleMarkOff}
-                className="chrono-btn-ghost inline-flex items-center gap-1 px-2.5 py-1 text-xs cursor-pointer"
+                disabled={hasLeave}
+                title={hasLeave ? 'Leave is already applied for this date' : 'Half day (0.5d deducted from PTO)'}
+                onClick={handleMarkHalfDay}
+                className="chrono-btn-ghost inline-flex items-center gap-1 px-2.5 py-1 text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                <Palmtree className="h-3 w-3" /> off
+                half day
+              </button>
+              <button
+                type="button"
+                disabled={hasLeave}
+                title={hasLeave ? 'Leave is already applied for this date' : undefined}
+                onClick={handleMarkOff}
+                className="chrono-btn-ghost inline-flex items-center gap-1 px-2.5 py-1 text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Palmtree className="h-3 w-3" /> {hasLeave ? 'leave applied' : 'off'}
               </button>
             </>
           )}
@@ -350,6 +385,53 @@ export function DayDetailPanel({
             commit
           </button>
         </form>
+      )}
+
+      {/* Applied Leave Entries for this Day */}
+      {dayLeaves.length > 0 && (
+        <div
+          className="mb-4 divide-y rounded-lg border px-3"
+          style={{
+            borderColor: 'var(--border)',
+            background: 'var(--covered-soft)',
+          }}
+        >
+          {dayLeaves.map((lv) => (
+            <div
+              key={lv.id}
+              className="flex items-center justify-between gap-3 py-2 text-xs"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Palmtree className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--covered)' }} />
+                <span className="font-medium uppercase" style={{ color: 'var(--ink)' }}>
+                  {lv.type.replace('_', ' ')}
+                </span>
+                <span className="font-mono-tabular" style={{ color: 'var(--ink-muted)' }}>
+                  {lv.hoursCredited}h
+                </span>
+                {lv.note && (
+                  <span className="truncate" style={{ color: 'var(--ink-muted)' }}>
+                    {lv.note}
+                  </span>
+                )}
+              </div>
+              {canWrite && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await deleteLeave(lv.id)
+                    toast.success('Leave entry removed')
+                  }}
+                  className="p-1 opacity-70 hover:opacity-100 cursor-pointer"
+                  style={{ color: 'var(--ink-muted)' }}
+                  aria-label="Remove leave entry"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
       )}
 
       {/* Borderless Hairline Ledger Table */}

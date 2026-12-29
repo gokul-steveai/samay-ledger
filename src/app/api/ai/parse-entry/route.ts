@@ -36,7 +36,8 @@ export async function POST(request: Request) {
       draft,
       mode: 'offline-heuristic',
     })
-  } catch {
-    return NextResponse.json({ error: 'Unable to parse entry' }, { status: 400 })
+  } catch (err) {
+    console.error('[ai/parse-entry] failed:', err)
+    return NextResponse.json({ error: 'Unable to parse entry' }, { status: 500 })
   }
 }

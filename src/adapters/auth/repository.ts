@@ -5,6 +5,7 @@ import { getDb, schema } from '@/db'
 import { hashPassword, type AuthUser } from './session'
 
 export interface StoredAuthUser extends AuthUser {
+  organizationId: string | null
   passwordHash: string
   isRootAdmin: boolean
   emailVerifiedAt: Date | null
@@ -13,6 +14,7 @@ export interface StoredAuthUser extends AuthUser {
 function rowToStored(row: typeof schema.users.$inferSelect): StoredAuthUser {
   return {
     id: row.id,
+    organizationId: row.organizationId,
     name: row.name,
     email: row.email,
     passwordHash: row.passwordHash,
@@ -21,6 +23,57 @@ function rowToStored(row: typeof schema.users.$inferSelect): StoredAuthUser {
     emailVerifiedAt: row.emailVerifiedAt,
     createdAt: row.createdAt.getTime(),
   }
+}
+
+export async function repoGetOrCreateDefaultOrganization(): Promise<string> {
+  const db = getDb()
+  const [existing] = await db
+    .select({ id: schema.organizations.id })
+    .from(schema.organizations)
+    .where(eq(schema.organizations.slug, 'default'))
+    .limit(1)
+  if (existing) return existing.id
+
+  const id = randomUUID()
+  const [created] = await db
+    .insert(schema.organizations)
+    .values({
+      id,
+      name: process.env.DEFAULT_ORG_NAME || 'Default Organization',
+      slug: 'default',
+    })
+    .onConflictDoNothing()
+    .returning({ id: schema.organizations.id })
+  if (created) {
+    await db
+      .insert(schema.organizationWorkPolicies)
+      .values({ organizationId: created.id })
+      .onConflictDoNothing()
+    return created.id
+  }
+
+  const [refetched] = await db
+    .select({ id: schema.organizations.id })
+    .from(schema.organizations)
+    .where(eq(schema.organizations.slug, 'default'))
+    .limit(1)
+  if (!refetched) throw new Error('DEFAULT_ORG_FAILED')
+  return refetched.id
+}
+
+export async function repoGetUserOrganizationId(userId: string): Promise<string> {
+  const [row] = await getDb()
+    .select({ organizationId: schema.users.organizationId })
+    .from(schema.users)
+    .where(eq(schema.users.id, userId))
+    .limit(1)
+  if (row?.organizationId) return row.organizationId
+  const defaultOrgId = await repoGetOrCreateDefaultOrganization()
+  await getDb()
+    .update(schema.users)
+    .set({ organizationId: defaultOrgId, updatedAt: new Date() })
+    .where(eq(schema.users.id, userId))
+  return defaultOrgId
 }
 
 export function toPublicUser(user: StoredAuthUser): AuthUser {
@@ -55,12 +108,14 @@ export async function repoRegisterUser(input: {
 }): Promise<AuthUser> {
   const normalized = input.email.trim().toLowerCase()
   try {
+    const defaultOrgId = await repoGetOrCreateDefaultOrganization()
     return await getDb().transaction(async (tx) => {
       const userId = randomUUID()
       const [row] = await tx
         .insert(schema.users)
         .values({
           id: userId,
+          organizationId: defaultOrgId,
           name: input.name.trim(),
           email: normalized,
           passwordHash: hashPassword(input.password),
@@ -172,13 +227,18 @@ export async function repoSetVerificationToken(input: {
   })
 }
 
-export async function repoListPublicUsers(): Promise<
-  Array<AuthUser & { isRootAdmin: boolean }>
-> {
-  const rows = await getDb()
-    .select()
-    .from(schema.users)
-    .orderBy(desc(schema.users.isRootAdmin), asc(schema.users.createdAt))
+export async function repoListPublicUsers(
+  organizationId?: string,
+): Promise<Array<AuthUser & { isRootAdmin: boolean }>> {
+  const baseQuery = getDb().select().from(schema.users)
+  const rows = organizationId
+    ? await baseQuery
+        .where(eq(schema.users.organizationId, organizationId))
+        .orderBy(desc(schema.users.isRootAdmin), asc(schema.users.createdAt))
+    : await baseQuery.orderBy(
+        desc(schema.users.isRootAdmin),
+        asc(schema.users.createdAt),
+      )
   return rows.map((row) => {
     const s = rowToStored(row)
     return {

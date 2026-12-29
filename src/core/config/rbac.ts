@@ -88,6 +88,16 @@ export function isAdminRole(role: Role): boolean {
   return role === 'admin' || role === 'owner'
 }
 
+export function isSuperAdminUser(user: {
+  email: string
+  isRootAdmin?: boolean
+}): boolean {
+  return (
+    Boolean(user.isRootAdmin) ||
+    user.email.trim().toLowerCase() === ROOT_ADMIN_EMAIL
+  )
+}
+
 /**
  * Strict Admin Governance Rule:
  * - Only an existing Admin (or Owner) can promote/manage Admin roles.
