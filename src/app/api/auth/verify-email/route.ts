@@ -34,7 +34,8 @@ export async function GET(request: Request) {
     const res = NextResponse.json({ ok: true, user })
     setSessionCookie(res, sessionToken, request)
     return res
-  } catch {
+  } catch (err) {
+    console.error('[auth/verify-email] failed:', err)
     return NextResponse.json(
       { error: 'Unable to verify email address.' },
       { status: 500 },

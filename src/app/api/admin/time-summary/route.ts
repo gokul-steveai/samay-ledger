@@ -1,7 +1,9 @@
+import { and, asc, between, eq, gte, lte, ne, sql } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { requirePermission } from '@/adapters/auth/guards'
 import { repoGetUserOrganizationId } from '@/adapters/auth/repository'
-import { getPool, isDatabaseConfigured } from '@/lib/db'
+import { getDb, schema } from '@/db'
+import { isDatabaseConfigured } from '@/lib/db'
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -39,89 +41,191 @@ export async function GET(request: Request) {
     )
   }
 
-  const organizationId = await repoGetUserOrganizationId(auth.user.id)
-  const pool = getPool()
+  try {
+    const organizationId = await repoGetUserOrganizationId(auth.user.id)
+    const db = getDb()
 
-  const [orgRes, rowsRes] = await Promise.all([
-    pool.query<{ id: string; name: string; slug: string }>(
-      `SELECT id, name, slug FROM organizations WHERE id = $1 LIMIT 1`,
-      [organizationId],
-    ),
-    pool.query(
-      `SELECT
-         u.id AS user_id,
-         u.name,
-         u.email,
-         u.role,
-         COALESCE(ts.total_minutes, 0) AS total_minutes,
-         COALESCE(ts.billable_minutes, 0) AS billable_minutes,
-         COALESCE(ts.session_count, 0) AS session_count,
-         ts.last_worked_date::text AS last_worked_date,
-         COALESCE(le.leave_hours, 0) AS leave_hours,
-         COALESCE(le.leave_count, 0) AS leave_count
-       FROM users u
-       LEFT JOIN (
-         SELECT
-           user_id,
-           SUM(duration_minutes) AS total_minutes,
-           SUM(CASE WHEN billable THEN duration_minutes ELSE 0 END) AS billable_minutes,
-           COUNT(*)::int AS session_count,
-           MAX(work_date) AS last_worked_date
-         FROM time_sessions
-         WHERE work_date BETWEEN $2::date AND $3::date
-         GROUP BY user_id
-       ) ts ON ts.user_id = u.id
-       LEFT JOIN (
-         SELECT
-           user_id,
-           SUM(hours_credited) AS leave_hours,
-           COUNT(*)::int AS leave_count
-         FROM leave_entries
-         WHERE status <> 'rejected'
-           AND start_date <= $3::date
-           AND end_date >= $2::date
-         GROUP BY user_id
-       ) le ON le.user_id = u.id
-       WHERE u.organization_id = $1
-       ORDER BY total_minutes DESC, u.name ASC`,
-      [organizationId, fromParam, toParam],
-    ),
-  ])
+    const [[org], orgUsers, sessionAgg, leaveAgg, dailyRows, categoryRows, leaveTypeRows] =
+      await Promise.all([
+        db
+          .select({
+            id: schema.organizations.id,
+            name: schema.organizations.name,
+            slug: schema.organizations.slug,
+          })
+          .from(schema.organizations)
+          .where(eq(schema.organizations.id, organizationId))
+          .limit(1),
+        db
+          .select({
+            id: schema.users.id,
+            name: schema.users.name,
+            email: schema.users.email,
+            role: schema.users.role,
+          })
+          .from(schema.users)
+          .where(eq(schema.users.organizationId, organizationId))
+          .orderBy(asc(schema.users.name)),
+        db
+          .select({
+            userId: schema.timeSessions.userId,
+            totalMinutes: sql<number>`COALESCE(SUM(${schema.timeSessions.durationMinutes}), 0)`,
+            billableMinutes: sql<number>`COALESCE(SUM(CASE WHEN ${schema.timeSessions.billable} THEN ${schema.timeSessions.durationMinutes} ELSE 0 END), 0)`,
+            sessionCount: sql<number>`COUNT(*)::int`,
+            lastWorkedDate: sql<string | null>`MAX(${schema.timeSessions.workDate})::text`,
+          })
+          .from(schema.timeSessions)
+          .innerJoin(schema.users, eq(schema.users.id, schema.timeSessions.userId))
+          .where(
+            and(
+              eq(schema.users.organizationId, organizationId),
+              between(schema.timeSessions.workDate, fromParam, toParam),
+            ),
+          )
+          .groupBy(schema.timeSessions.userId),
+        db
+          .select({
+            userId: schema.leaveEntries.userId,
+            leaveHours: sql<number>`COALESCE(SUM(${schema.leaveEntries.hoursCredited}), 0)`,
+            leaveCount: sql<number>`COUNT(*)::int`,
+          })
+          .from(schema.leaveEntries)
+          .innerJoin(schema.users, eq(schema.users.id, schema.leaveEntries.userId))
+          .where(
+            and(
+              eq(schema.users.organizationId, organizationId),
+              ne(schema.leaveEntries.status, 'rejected'),
+              lte(schema.leaveEntries.startDate, toParam),
+              gte(schema.leaveEntries.endDate, fromParam),
+            ),
+          )
+          .groupBy(schema.leaveEntries.userId),
+        db
+          .select({
+            workDate: schema.timeSessions.workDate,
+            totalMinutes: sql<number>`COALESCE(SUM(${schema.timeSessions.durationMinutes}), 0)`,
+            billableMinutes: sql<number>`COALESCE(SUM(CASE WHEN ${schema.timeSessions.billable} THEN ${schema.timeSessions.durationMinutes} ELSE 0 END), 0)`,
+            sessionCount: sql<number>`COUNT(*)::int`,
+          })
+          .from(schema.timeSessions)
+          .innerJoin(schema.users, eq(schema.users.id, schema.timeSessions.userId))
+          .where(
+            and(
+              eq(schema.users.organizationId, organizationId),
+              between(schema.timeSessions.workDate, fromParam, toParam),
+            ),
+          )
+          .groupBy(schema.timeSessions.workDate)
+          .orderBy(asc(schema.timeSessions.workDate)),
+        db
+          .select({
+            category: schema.timeSessions.category,
+            totalMinutes: sql<number>`COALESCE(SUM(${schema.timeSessions.durationMinutes}), 0)`,
+            sessionCount: sql<number>`COUNT(*)::int`,
+          })
+          .from(schema.timeSessions)
+          .innerJoin(schema.users, eq(schema.users.id, schema.timeSessions.userId))
+          .where(
+            and(
+              eq(schema.users.organizationId, organizationId),
+              between(schema.timeSessions.workDate, fromParam, toParam),
+            ),
+          )
+          .groupBy(schema.timeSessions.category)
+          .orderBy(sql`SUM(${schema.timeSessions.durationMinutes}) DESC`),
+        db
+          .select({
+            type: schema.leaveEntries.type,
+            entryCount: sql<number>`COUNT(*)::int`,
+            totalHours: sql<number>`COALESCE(SUM(${schema.leaveEntries.hoursCredited}), 0)`,
+          })
+          .from(schema.leaveEntries)
+          .innerJoin(schema.users, eq(schema.users.id, schema.leaveEntries.userId))
+          .where(
+            and(
+              eq(schema.users.organizationId, organizationId),
+              ne(schema.leaveEntries.status, 'rejected'),
+              lte(schema.leaveEntries.startDate, toParam),
+              gte(schema.leaveEntries.endDate, fromParam),
+            ),
+          )
+          .groupBy(schema.leaveEntries.type)
+          .orderBy(sql`SUM(${schema.leaveEntries.hoursCredited}) DESC`),
+      ])
 
-  const employees = rowsRes.rows.map((r) => ({
-    userId: String(r.user_id),
-    name: String(r.name),
-    email: String(r.email),
-    role: String(r.role),
-    totalMinutes: Number(r.total_minutes),
-    billableMinutes: Number(r.billable_minutes),
-    sessionCount: Number(r.session_count),
-    lastWorkedDate: r.last_worked_date ? String(r.last_worked_date) : null,
-    leaveHours: Number(r.leave_hours),
-    leaveCount: Number(r.leave_count),
-  }))
+    const sessionMap = new Map(sessionAgg.map((row) => [row.userId, row]))
+    const leaveMap = new Map(leaveAgg.map((row) => [row.userId, row]))
 
-  const totals = employees.reduce(
-    (acc, e) => ({
-      totalMinutes: acc.totalMinutes + e.totalMinutes,
-      billableMinutes: acc.billableMinutes + e.billableMinutes,
-      sessionCount: acc.sessionCount + e.sessionCount,
-      leaveHours: acc.leaveHours + e.leaveHours,
-      activeEmployees: acc.activeEmployees + (e.sessionCount > 0 ? 1 : 0),
-    }),
-    {
-      totalMinutes: 0,
-      billableMinutes: 0,
-      sessionCount: 0,
-      leaveHours: 0,
-      activeEmployees: 0,
-    },
-  )
+    const employees = orgUsers
+      .map((employee) => {
+        const sessionStats = sessionMap.get(employee.id)
+        const leaveStats = leaveMap.get(employee.id)
+        return {
+          userId: employee.id,
+          name: employee.name,
+          email: employee.email,
+          role: employee.role,
+          totalMinutes: Number(sessionStats?.totalMinutes ?? 0),
+          billableMinutes: Number(sessionStats?.billableMinutes ?? 0),
+          sessionCount: Number(sessionStats?.sessionCount ?? 0),
+          lastWorkedDate: sessionStats?.lastWorkedDate ?? null,
+          leaveHours: Number(leaveStats?.leaveHours ?? 0),
+          leaveCount: Number(leaveStats?.leaveCount ?? 0),
+        }
+      })
+      .sort((left, right) => right.totalMinutes - left.totalMinutes || left.name.localeCompare(right.name))
 
-  return NextResponse.json({
-    organization: orgRes.rows[0] ?? null,
-    range: { from: fromParam, to: toParam },
-    totals,
-    employees,
-  })
+    const totals = employees.reduce(
+      (acc, employee) => ({
+        totalMinutes: acc.totalMinutes + employee.totalMinutes,
+        billableMinutes: acc.billableMinutes + employee.billableMinutes,
+        sessionCount: acc.sessionCount + employee.sessionCount,
+        leaveHours: acc.leaveHours + employee.leaveHours,
+        activeEmployees: acc.activeEmployees + (employee.sessionCount > 0 ? 1 : 0),
+      }),
+      {
+        totalMinutes: 0,
+        billableMinutes: 0,
+        sessionCount: 0,
+        leaveHours: 0,
+        activeEmployees: 0,
+      },
+    )
+
+    const dailyTrend = dailyRows.map((row) => ({
+      date: row.workDate,
+      totalMinutes: Number(row.totalMinutes),
+      billableMinutes: Number(row.billableMinutes),
+      sessionCount: Number(row.sessionCount),
+    }))
+
+    const byCategory = categoryRows.map((row) => {
+      const mins = Number(row.totalMinutes)
+      return {
+        category: row.category,
+        totalMinutes: mins,
+        sessionCount: Number(row.sessionCount),
+        pct: totals.totalMinutes > 0 ? Math.round((mins / totals.totalMinutes) * 1000) / 10 : 0,
+      }
+    })
+
+    const leaveByType = leaveTypeRows.map((row) => ({
+      type: row.type,
+      entryCount: Number(row.entryCount),
+      totalHours: Number(row.totalHours),
+    }))
+
+    return NextResponse.json({
+      organization: org ?? null,
+      range: { from: fromParam, to: toParam },
+      totals,
+      employees,
+      dailyTrend,
+      byCategory,
+      leaveByType,
+    })
+  } catch (err) {
+    console.error('[admin/time-summary] load failed:', err)
+    return NextResponse.json({ error: 'Unable to load time summary.' }, { status: 500 })
+  }
 }

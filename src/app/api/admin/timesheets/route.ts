@@ -85,11 +85,11 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     employees,
-    sessions: rows.map((r) => ({
-      ...r,
-      startAt: r.startAt.getTime(),
-      endAt: r.endAt ? r.endAt.getTime() : null,
-      durationMinutes: Number(r.durationMinutes),
+    sessions: rows.map((row) => ({
+      ...row,
+      startAt: row.startAt.getTime(),
+      endAt: row.endAt ? row.endAt.getTime() : null,
+      durationMinutes: Number(row.durationMinutes),
     })),
   })
 }

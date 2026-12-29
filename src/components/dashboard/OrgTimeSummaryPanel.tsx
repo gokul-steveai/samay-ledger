@@ -3,6 +3,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
+import {
+  CategoryDonutChart,
+  DailyVelocityChart,
+  EmployeeHoursChart,
+  LeaveBreakdownChart,
+  type CategorySlice,
+  type DailyTrendPoint,
+  type LeaveTypeSlice,
+} from '@/components/dashboard/AdminCharts'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { MetricCard } from '@/components/ui/MetricCard'
 import { API_ROUTES } from '@/core/config/constants'
@@ -33,6 +42,16 @@ interface SummaryResponse {
     activeEmployees: number
   }
   employees: EmployeeSummary[]
+  dailyTrend?: DailyTrendPoint[]
+  byCategory?: CategorySlice[]
+  leaveByType?: LeaveTypeSlice[]
+}
+
+function formatDateKey(date: Date): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
 }
 
 function getMonthRange(): { from: string; to: string } {
@@ -44,6 +63,13 @@ function getMonthRange(): { from: string; to: string } {
     from: `${y}-${m}-01`,
     to: `${y}-${m}-${String(lastDay).padStart(2, '0')}`,
   }
+}
+
+function getDaysAgoRange(days: number): { from: string; to: string } {
+  const end = new Date()
+  const start = new Date()
+  start.setDate(end.getDate() - (days - 1))
+  return { from: formatDateKey(start), to: formatDateKey(end) }
 }
 
 export function OrgTimeSummaryPanel() {
@@ -76,22 +102,57 @@ export function OrgTimeSummaryPanel() {
   }, [loadSummary, range.from, range.to])
 
   const totals = data?.totals
+  const totalMinutes = totals?.totalMinutes ?? 0
+  const billableMinutes = totals?.billableMinutes ?? 0
+  const billablePct =
+    totalMinutes > 0 ? Math.round((billableMinutes / totalMinutes) * 100) : 0
+  const activeDays = data?.dailyTrend?.length ?? 0
+  const avgDailyMinutes = activeDays > 0 ? Math.round(totalMinutes / activeDays) : 0
 
   return (
     <div className="space-y-4">
       <div className="chrono-card flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>
-            Organization Time Summary
+            Organization Analytics
           </h2>
           <p className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
             {data?.organization
-              ? `${data.organization.name} · aggregated employee hours and leave`
-              : 'Aggregated employee hours and leave'}
+              ? `${data.organization.name} · live PostgreSQL telemetry`
+              : 'Live PostgreSQL telemetry'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex rounded-lg border p-0.5 text-[11px]"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+          >
+            <button
+              type="button"
+              onClick={() => setRange(getDaysAgoRange(7))}
+              className="px-2 py-1 rounded-md cursor-pointer"
+              style={{ color: 'var(--ink-muted)' }}
+            >
+              7d
+            </button>
+            <button
+              type="button"
+              onClick={() => setRange(getDaysAgoRange(30))}
+              className="px-2 py-1 rounded-md cursor-pointer"
+              style={{ color: 'var(--ink-muted)' }}
+            >
+              30d
+            </button>
+            <button
+              type="button"
+              onClick={() => setRange(getMonthRange())}
+              className="px-2 py-1 rounded-md cursor-pointer"
+              style={{ color: 'var(--ink-muted)' }}
+            >
+              Month
+            </button>
+          </div>
           <input
             type="date"
             value={range.from}
@@ -121,6 +182,7 @@ export function OrgTimeSummaryPanel() {
             type="button"
             onClick={() => void loadSummary(range.from, range.to)}
             className="chrono-btn-ghost inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
+            aria-label="Refresh analytics"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -128,17 +190,24 @@ export function OrgTimeSummaryPanel() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* Executive KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <MetricCard
           label="Total Logged"
-          value={formatDuration(totals?.totalMinutes ?? 0)}
+          value={formatDuration(totalMinutes)}
           sub={`${totals?.sessionCount ?? 0} sessions`}
           color="var(--accent)"
         />
         <MetricCard
           label="Billable Time"
-          value={formatDuration(totals?.billableMinutes ?? 0)}
-          sub="within selected range"
+          value={formatDuration(billableMinutes)}
+          sub={`${billablePct}% of total`}
+          color="var(--covered)"
+        />
+        <MetricCard
+          label="Daily Average"
+          value={formatDuration(avgDailyMinutes)}
+          sub={`across ${activeDays} active days`}
         />
         <MetricCard
           label="Active Employees"
@@ -153,7 +222,68 @@ export function OrgTimeSummaryPanel() {
         />
       </div>
 
+      {/* Primary Charts Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="chrono-card lg:col-span-7 space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>
+              Daily Hours Velocity
+            </h3>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+              Total vs billable hours logged per day
+            </p>
+          </div>
+          <DailyVelocityChart data={data?.dailyTrend ?? []} />
+        </div>
+
+        <div className="chrono-card lg:col-span-5 space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>
+              Category Allocation
+            </h3>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+              Time distribution across work categories
+            </p>
+          </div>
+          <CategoryDonutChart
+            data={data?.byCategory ?? []}
+            totalMinutes={totalMinutes}
+          />
+        </div>
+      </div>
+
+      {/* Secondary Charts Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="chrono-card lg:col-span-7 space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>
+              Hours by Employee
+            </h3>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+              Top contributors (billable overlaid on total)
+            </p>
+          </div>
+          <EmployeeHoursChart data={data?.employees ?? []} />
+        </div>
+
+        <div className="chrono-card lg:col-span-5 space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>
+              Leave Distribution
+            </h3>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+              Hours taken by leave category
+            </p>
+          </div>
+          <LeaveBreakdownChart data={data?.leaveByType ?? []} />
+        </div>
+      </div>
+
+      {/* Detailed Employee Breakdown Table */}
       <div className="chrono-card overflow-x-auto">
+        <h3 className="text-sm font-semibold mb-3" style={{ color: 'var(--ink)' }}>
+          Employee Breakdown
+        </h3>
         {loading && !data ? (
           <EmptyState message="Loading organization time summary..." />
         ) : !data || data.employees.length === 0 ? (

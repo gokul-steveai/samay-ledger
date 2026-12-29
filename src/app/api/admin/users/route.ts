@@ -1,5 +1,6 @@
 import { and, eq } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
+import { writeAuditLog } from '@/adapters/audit/logger'
 import { requirePermission } from '@/adapters/auth/guards'
 import { repoGetUserOrganizationId } from '@/adapters/auth/repository'
 import { ROOT_ADMIN_EMAIL } from '@/core/config/rbac'
@@ -58,5 +59,15 @@ export async function DELETE(request: Request) {
   }
 
   await db.delete(schema.users).where(eq(schema.users.id, target.id))
+  await writeAuditLog({
+    organizationId: orgId,
+    category: 'user',
+    action: 'user.removed',
+    actorUserId: auth.user.id,
+    entityType: 'user',
+    entityId: target.id,
+    summary: `Removed user ${target.email} from organization`,
+    metadata: { email: target.email },
+  })
   return NextResponse.json({ ok: true })
 }

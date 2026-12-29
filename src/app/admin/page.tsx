@@ -8,6 +8,7 @@ import {
   Lock,
   MailPlus,
   Palmtree,
+  ScrollText,
   Settings2,
   ShieldCheck,
   Users,
@@ -16,6 +17,7 @@ import {
   AdminOperationsPanel,
   type HealthStatus,
 } from '@/components/dashboard/AdminOperationsPanel'
+import { OrgAuditLogsPanel } from '@/components/dashboard/OrgAuditLogsPanel'
 import { OrgInvitesPanel } from '@/components/dashboard/OrgInvitesPanel'
 import { OrgLeavesPanel } from '@/components/dashboard/OrgLeavesPanel'
 import { OrgPoliciesPanel } from '@/components/dashboard/OrgPoliciesPanel'
@@ -28,15 +30,23 @@ import { isSuperAdminUser, ROLE_LABELS } from '@/core/config/rbac'
 import { useAuthStore } from '@/stores/useAuthStore'
 import { useChronoStore } from '@/stores/useChronoStore'
 
-type AdminTab = 'overview' | 'time-summary' | 'timesheets' | 'leaves' | 'policies' | 'invitations'
+type AdminTab =
+  | 'overview'
+  | 'time-summary'
+  | 'timesheets'
+  | 'leaves'
+  | 'policies'
+  | 'invitations'
+  | 'logs'
 
 const ADMIN_TABS: readonly TabOption<AdminTab>[] = [
+  { value: 'time-summary', label: 'Analytics', icon: BarChart3 },
   { value: 'overview', label: 'Overview', icon: Users },
-  { value: 'time-summary', label: 'Time Summary', icon: BarChart3 },
   { value: 'timesheets', label: 'Timesheets', icon: Clock },
   { value: 'leaves', label: 'Leaves', icon: Palmtree },
   { value: 'policies', label: 'Policies', icon: Settings2 },
   { value: 'invitations', label: 'Orgs & Invites', icon: MailPlus },
+  { value: 'logs', label: 'Audit Logs', icon: ScrollText },
 ]
 
 export default function AdminDashboardPage() {
@@ -65,7 +75,7 @@ export default function AdminDashboardPage() {
     }
   }
 
-  const [tab, setTab] = useState<AdminTab>('overview')
+  const [tab, setTab] = useState<AdminTab>('time-summary')
   const [health, setHealth] = useState<HealthStatus | null>(null)
 
   useEffect(() => {
@@ -156,6 +166,7 @@ export default function AdminDashboardPage() {
           isSuperAdmin={Boolean(authUser && isSuperAdminUser(authUser))}
         />
       )}
+      {tab === 'logs' && <OrgAuditLogsPanel />}
     </div>
   )
 }

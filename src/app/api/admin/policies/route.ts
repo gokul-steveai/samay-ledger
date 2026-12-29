@@ -1,9 +1,14 @@
+import { and, asc, eq, inArray } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import { writeAuditLog } from '@/adapters/audit/logger'
 import { requirePermission } from '@/adapters/auth/guards'
 import { repoGetUserOrganizationId } from '@/adapters/auth/repository'
-import { LeaveTypeSchema } from '@/core/schemas/domain'
-import { getPool, isDatabaseConfigured } from '@/lib/db'
+import { getDb, schema } from '@/db'
+import { isDatabaseConfigured } from '@/lib/db'
+
+const AccruableLeaveTypeSchema = z.enum(['pto', 'sick'])
+const AccrualFrequencySchema = z.enum(['monthly', 'quarterly', 'half_yearly', 'annual'])
 
 const WorkPolicySchema = z.object({
   timezone: z.string().min(1).max(64),
@@ -18,8 +23,9 @@ const WorkPolicySchema = z.object({
 })
 
 const LeaveAccrualPolicySchema = z.object({
-  leaveType: LeaveTypeSchema,
-  accrualDaysPerMonth: z.number().min(0).max(31),
+  leaveType: AccruableLeaveTypeSchema,
+  accrualFrequency: AccrualFrequencySchema.default('monthly'),
+  accrualDaysPerMonth: z.number().min(0).max(365),
   annualCapDays: z.number().min(0).max(365),
   carryForwardLimitDays: z.number().min(0).max(365),
 })
@@ -27,7 +33,7 @@ const LeaveAccrualPolicySchema = z.object({
 const UpdatePoliciesSchema = z.object({
   organizationName: z.string().min(2).max(100).optional(),
   workPolicy: WorkPolicySchema.optional(),
-  leaveAccrualPolicies: z.array(LeaveAccrualPolicySchema).max(10).optional(),
+  leaveAccrualPolicies: z.array(LeaveAccrualPolicySchema).max(4).optional(),
 })
 
 export async function GET() {
@@ -41,59 +47,75 @@ export async function GET() {
   const auth = await requirePermission('members:manage')
   if ('error' in auth) return auth.error
 
-  const organizationId = await repoGetUserOrganizationId(auth.user.id)
-  const pool = getPool()
+  try {
+    const organizationId = await repoGetUserOrganizationId(auth.user.id)
+    const db = getDb()
 
-  const [orgRes, workRes, accrualRes] = await Promise.all([
-    pool.query<{ id: string; name: string; slug: string }>(
-      `SELECT id, name, slug FROM organizations WHERE id = $1 LIMIT 1`,
-      [organizationId],
-    ),
-    pool.query(
-      `SELECT timezone, week_starts_on, mon_hours, tue_hours, wed_hours, thu_hours, fri_hours, sat_hours, sun_hours
-       FROM organization_work_policies WHERE organization_id = $1 LIMIT 1`,
-      [organizationId],
-    ),
-    pool.query(
-      `SELECT leave_type, accrual_days_per_month, annual_cap_days, carry_forward_limit_days
-       FROM leave_accrual_policies WHERE organization_id = $1 ORDER BY leave_type ASC`,
-      [organizationId],
-    ),
-  ])
+    const [[org], [wp], accrualRows] = await Promise.all([
+      db
+        .select({
+          id: schema.organizations.id,
+          name: schema.organizations.name,
+          slug: schema.organizations.slug,
+        })
+        .from(schema.organizations)
+        .where(eq(schema.organizations.id, organizationId))
+        .limit(1),
+      db
+        .select()
+        .from(schema.organizationWorkPolicies)
+        .where(eq(schema.organizationWorkPolicies.organizationId, organizationId))
+        .limit(1),
+      db
+        .select()
+        .from(schema.leaveAccrualPolicies)
+        .where(
+          and(
+            eq(schema.leaveAccrualPolicies.organizationId, organizationId),
+            inArray(schema.leaveAccrualPolicies.leaveType, ['pto', 'sick']),
+          ),
+        )
+        .orderBy(asc(schema.leaveAccrualPolicies.leaveType)),
+    ])
 
-  const wp = workRes.rows[0]
-  return NextResponse.json({
-    organization: orgRes.rows[0] ?? null,
-    workPolicy: wp
-      ? {
-          timezone: String(wp.timezone),
-          weekStartsOn: Number(wp.week_starts_on) === 0 ? 0 : 1,
-          monHours: Number(wp.mon_hours),
-          tueHours: Number(wp.tue_hours),
-          wedHours: Number(wp.wed_hours),
-          thuHours: Number(wp.thu_hours),
-          friHours: Number(wp.fri_hours),
-          satHours: Number(wp.sat_hours),
-          sunHours: Number(wp.sun_hours),
-        }
-      : {
-          timezone: 'UTC',
-          weekStartsOn: 1,
-          monHours: 8.5,
-          tueHours: 8.5,
-          wedHours: 8.5,
-          thuHours: 8.5,
-          friHours: 8.5,
-          satHours: 0,
-          sunHours: 0,
-        },
-    leaveAccrualPolicies: accrualRes.rows.map((r) => ({
-      leaveType: String(r.leave_type),
-      accrualDaysPerMonth: Number(r.accrual_days_per_month),
-      annualCapDays: Number(r.annual_cap_days),
-      carryForwardLimitDays: Number(r.carry_forward_limit_days),
-    })),
-  })
+    return NextResponse.json({
+      organization: org ?? null,
+      workPolicy: wp
+        ? {
+            timezone: wp.timezone,
+            weekStartsOn: wp.weekStartsOn === 0 ? 0 : 1,
+            monHours: Number(wp.monHours),
+            tueHours: Number(wp.tueHours),
+            wedHours: Number(wp.wedHours),
+            thuHours: Number(wp.thuHours),
+            friHours: Number(wp.friHours),
+            satHours: Number(wp.satHours),
+            sunHours: Number(wp.sunHours),
+          }
+        : {
+            timezone: 'UTC',
+            weekStartsOn: 1,
+            monHours: 8.5,
+            tueHours: 8.5,
+            wedHours: 8.5,
+            thuHours: 8.5,
+            friHours: 8.5,
+            satHours: 0,
+            sunHours: 0,
+          },
+      leaveAccrualPolicies: accrualRows.map((row) => ({
+        leaveType: row.leaveType,
+        accrualFrequency: row.accrualFrequency,
+        accrualDaysPerMonth: Number(row.accrualDaysPerMonth),
+        annualCapDays: Number(row.annualCapDays),
+        carryForwardLimitDays: Number(row.carryForwardLimitDays),
+        lastAccruedAt: row.lastAccruedAt ? row.lastAccruedAt.getTime() : null,
+      })),
+    })
+  } catch (err) {
+    console.error('[admin/policies] load failed:', err)
+    return NextResponse.json({ error: 'Unable to load organization policies.' }, { status: 500 })
+  }
 }
 
 export async function PUT(request: Request) {
@@ -118,80 +140,77 @@ export async function PUT(request: Request) {
     }
 
     const organizationId = await repoGetUserOrganizationId(auth.user.id)
-    const pool = getPool()
-    const client = await pool.connect()
-    try {
-      await client.query('BEGIN')
+    const now = new Date()
 
+    await getDb().transaction(async (tx) => {
       if (parsed.data.organizationName) {
-        await client.query(
-          `UPDATE organizations SET name = $2, updated_at = NOW() WHERE id = $1`,
-          [organizationId, parsed.data.organizationName.trim()],
-        )
+        await tx
+          .update(schema.organizations)
+          .set({ name: parsed.data.organizationName.trim(), updatedAt: now })
+          .where(eq(schema.organizations.id, organizationId))
       }
 
       if (parsed.data.workPolicy) {
-        const w = parsed.data.workPolicy
-        await client.query(
-          `INSERT INTO organization_work_policies
-             (organization_id, timezone, week_starts_on, mon_hours, tue_hours, wed_hours, thu_hours, fri_hours, sat_hours, sun_hours, updated_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW())
-           ON CONFLICT (organization_id) DO UPDATE SET
-             timezone = EXCLUDED.timezone,
-             week_starts_on = EXCLUDED.week_starts_on,
-             mon_hours = EXCLUDED.mon_hours,
-             tue_hours = EXCLUDED.tue_hours,
-             wed_hours = EXCLUDED.wed_hours,
-             thu_hours = EXCLUDED.thu_hours,
-             fri_hours = EXCLUDED.fri_hours,
-             sat_hours = EXCLUDED.sat_hours,
-             sun_hours = EXCLUDED.sun_hours,
-             updated_at = NOW()`,
-          [
-            organizationId,
-            w.timezone,
-            w.weekStartsOn,
-            w.monHours,
-            w.tueHours,
-            w.wedHours,
-            w.thuHours,
-            w.friHours,
-            w.satHours,
-            w.sunHours,
-          ],
-        )
+        const workPolicy = parsed.data.workPolicy
+        await tx
+          .insert(schema.organizationWorkPolicies)
+          .values({ organizationId, ...workPolicy, updatedAt: now })
+          .onConflictDoUpdate({
+            target: schema.organizationWorkPolicies.organizationId,
+            set: { ...workPolicy, updatedAt: now },
+          })
       }
 
       if (parsed.data.leaveAccrualPolicies) {
-        for (const p of parsed.data.leaveAccrualPolicies) {
-          await client.query(
-            `INSERT INTO leave_accrual_policies
-               (organization_id, leave_type, accrual_days_per_month, annual_cap_days, carry_forward_limit_days, updated_at)
-             VALUES ($1,$2,$3,$4,$5,NOW())
-             ON CONFLICT (organization_id, leave_type) DO UPDATE SET
-               accrual_days_per_month = EXCLUDED.accrual_days_per_month,
-               annual_cap_days = EXCLUDED.annual_cap_days,
-               carry_forward_limit_days = EXCLUDED.carry_forward_limit_days,
-               updated_at = NOW()`,
-            [
-              organizationId,
-              p.leaveType,
-              p.accrualDaysPerMonth,
-              p.annualCapDays,
-              p.carryForwardLimitDays,
-            ],
+        await tx
+          .delete(schema.leaveAccrualPolicies)
+          .where(
+            and(
+              eq(schema.leaveAccrualPolicies.organizationId, organizationId),
+              inArray(schema.leaveAccrualPolicies.leaveType, ['half_day', 'holiday']),
+            ),
           )
+        for (const policy of parsed.data.leaveAccrualPolicies) {
+          await tx
+            .insert(schema.leaveAccrualPolicies)
+            .values({ organizationId, ...policy, updatedAt: now })
+            .onConflictDoUpdate({
+              target: [
+                schema.leaveAccrualPolicies.organizationId,
+                schema.leaveAccrualPolicies.leaveType,
+              ],
+              set: {
+                accrualFrequency: policy.accrualFrequency,
+                accrualDaysPerMonth: policy.accrualDaysPerMonth,
+                annualCapDays: policy.annualCapDays,
+                carryForwardLimitDays: policy.carryForwardLimitDays,
+                updatedAt: now,
+              },
+            })
         }
       }
 
-      await client.query('COMMIT')
-      return NextResponse.json({ ok: true })
-    } catch (err) {
-      await client.query('ROLLBACK')
-      throw err
-    } finally {
-      client.release()
-    }
+      await writeAuditLog(
+        {
+          organizationId,
+          category: 'policy',
+          action: 'policy.updated',
+          actorUserId: auth.user.id,
+          entityType: 'organization',
+          entityId: organizationId,
+          summary: 'Updated organization schedule and leave accrual policies',
+          metadata: {
+            organizationName: parsed.data.organizationName,
+            workPolicyUpdated: Boolean(parsed.data.workPolicy),
+            leavePoliciesUpdated: Boolean(parsed.data.leaveAccrualPolicies),
+          },
+          createdAt: now,
+        },
+        tx,
+      )
+    })
+
+    return NextResponse.json({ ok: true })
   } catch (err) {
     console.error('[admin/policies] update failed:', err)
     return NextResponse.json({ error: 'Unable to update organization policies.' }, { status: 500 })

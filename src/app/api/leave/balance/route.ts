@@ -1,9 +1,11 @@
+import { and, desc, eq } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requirePermission } from '@/adapters/auth/guards'
 import { LeaveTypeSchema } from '@/core/schemas/domain'
 import { createId } from '@/core/utils/date'
-import { getPool, isDatabaseConfigured } from '@/lib/db'
+import { getDb, schema } from '@/db'
+import { isDatabaseConfigured } from '@/lib/db'
 import { checkRateLimit, getClientKey } from '@/lib/rateLimit'
 
 const AdjustSchema = z.object({
@@ -25,23 +27,43 @@ export async function GET() {
   const auth = await requirePermission('leave:read')
   if ('error' in auth) return auth.error
 
-  const pool = getPool()
-  const [balRes, logRes] = await Promise.all([
-    pool.query(
-      `SELECT leave_type, balance_days, updated_at FROM leave_balances WHERE user_id = $1`,
-      [auth.user.id],
-    ),
-    pool.query(
-      `SELECT id, leave_type, action, delta_days, balance_before, balance_after, leave_entry_id, reason, created_at
-       FROM leave_audit_logs WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100`,
-      [auth.user.id],
-    ),
-  ])
+  try {
+    const db = getDb()
+    const [balRows, logRows] = await Promise.all([
+      db
+        .select({
+          leave_type: schema.leaveBalances.leaveType,
+          balance_days: schema.leaveBalances.balanceDays,
+          updated_at: schema.leaveBalances.updatedAt,
+        })
+        .from(schema.leaveBalances)
+        .where(eq(schema.leaveBalances.userId, auth.user.id)),
+      db
+        .select({
+          id: schema.leaveAuditLogs.id,
+          leave_type: schema.leaveAuditLogs.leaveType,
+          action: schema.leaveAuditLogs.action,
+          delta_days: schema.leaveAuditLogs.deltaDays,
+          balance_before: schema.leaveAuditLogs.balanceBefore,
+          balance_after: schema.leaveAuditLogs.balanceAfter,
+          leave_entry_id: schema.leaveAuditLogs.leaveEntryId,
+          reason: schema.leaveAuditLogs.reason,
+          created_at: schema.leaveAuditLogs.createdAt,
+        })
+        .from(schema.leaveAuditLogs)
+        .where(eq(schema.leaveAuditLogs.userId, auth.user.id))
+        .orderBy(desc(schema.leaveAuditLogs.createdAt))
+        .limit(100),
+    ])
 
-  return NextResponse.json({
-    balances: balRes.rows,
-    auditLogs: logRes.rows,
-  })
+    return NextResponse.json({
+      balances: balRows,
+      auditLogs: logRows,
+    })
+  } catch (err) {
+    console.error('[leave/balance] load failed:', err)
+    return NextResponse.json({ error: 'Unable to load leave balances.' }, { status: 500 })
+  }
 }
 
 export async function POST(request: Request) {
@@ -73,80 +95,81 @@ export async function POST(request: Request) {
       )
     }
 
-    const pool = getPool()
-    const client = await pool.connect()
-    try {
-      await client.query('BEGIN')
-      const now = new Date()
+    const now = new Date()
+    const auditId = createId()
 
-      await client.query(
-        `INSERT INTO leave_balances (user_id, leave_type, balance_days, updated_at)
-         VALUES ($1, $2, 0, $3)
-         ON CONFLICT (user_id, leave_type) DO NOTHING`,
-        [auth.user.id, parsed.data.leaveType, now],
-      )
+    const outcome = await getDb().transaction(async (tx) => {
+      await tx
+        .insert(schema.leaveBalances)
+        .values({
+          userId: auth.user.id,
+          leaveType: parsed.data.leaveType,
+          balanceDays: 0,
+          updatedAt: now,
+        })
+        .onConflictDoNothing()
 
-      const locked = await client.query<{ balance_days: number }>(
-        `SELECT balance_days FROM leave_balances
-         WHERE user_id = $1 AND leave_type = $2 FOR UPDATE`,
-        [auth.user.id, parsed.data.leaveType],
-      )
-      const before = Number(locked.rows[0]?.balance_days ?? 0)
+      const [locked] = await tx
+        .select({ balanceDays: schema.leaveBalances.balanceDays })
+        .from(schema.leaveBalances)
+        .where(
+          and(
+            eq(schema.leaveBalances.userId, auth.user.id),
+            eq(schema.leaveBalances.leaveType, parsed.data.leaveType),
+          ),
+        )
+        .for('update')
+
+      const before = Number(locked?.balanceDays ?? 0)
       const after = Math.round((before + parsed.data.deltaDays) * 100) / 100
 
       if (parsed.data.leaveType !== 'holiday' && after < 0) {
-        await client.query('ROLLBACK')
-        return NextResponse.json(
-          { error: `Insufficient balance (${before}d available).` },
-          { status: 409 },
-        )
+        return {
+          status: 409 as const,
+          body: { error: `Insufficient balance (${before}d available).` },
+        }
       }
 
       const nextAfter = Math.max(0, after)
-      await client.query(
-        `UPDATE leave_balances SET balance_days = $3, updated_at = $4
-         WHERE user_id = $1 AND leave_type = $2`,
-        [auth.user.id, parsed.data.leaveType, nextAfter, now],
-      )
+      await tx
+        .update(schema.leaveBalances)
+        .set({ balanceDays: nextAfter, updatedAt: now })
+        .where(
+          and(
+            eq(schema.leaveBalances.userId, auth.user.id),
+            eq(schema.leaveBalances.leaveType, parsed.data.leaveType),
+          ),
+        )
 
-      const auditId = createId()
-      await client.query(
-        `INSERT INTO leave_audit_logs
-           (id, user_id, actor_user_id, leave_type, action, delta_days, balance_before, balance_after, leave_entry_id, reason, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-        [
-          auditId,
-          auth.user.id,
-          auth.user.id,
-          parsed.data.leaveType,
-          parsed.data.action,
-          parsed.data.deltaDays,
-          before,
-          nextAfter,
-          parsed.data.leaveEntryId ?? null,
-          parsed.data.reason,
-          now,
-        ],
-      )
-
-      await client.query('COMMIT')
-      return NextResponse.json({
-        ok: true,
+      await tx.insert(schema.leaveAuditLogs).values({
+        id: auditId,
+        userId: auth.user.id,
+        actorUserId: auth.user.id,
         leaveType: parsed.data.leaveType,
+        action: parsed.data.action,
+        deltaDays: parsed.data.deltaDays,
         balanceBefore: before,
         balanceAfter: nextAfter,
-        auditId,
+        leaveEntryId: parsed.data.leaveEntryId ?? null,
+        reason: parsed.data.reason,
+        createdAt: now,
       })
-    } catch (err) {
-      await client.query('ROLLBACK')
-      throw err
-    } finally {
-      client.release()
-    }
-  } catch {
-    return NextResponse.json(
-      { error: 'Unable to update leave balance.' },
-      { status: 400 },
-    )
+
+      return {
+        status: 200 as const,
+        body: {
+          ok: true,
+          leaveType: parsed.data.leaveType,
+          balanceBefore: before,
+          balanceAfter: nextAfter,
+          auditId,
+        },
+      }
+    })
+
+    return NextResponse.json(outcome.body, { status: outcome.status })
+  } catch (err) {
+    console.error('[leave/balance] update failed:', err)
+    return NextResponse.json({ error: 'Unable to update leave balance.' }, { status: 500 })
   }
 }

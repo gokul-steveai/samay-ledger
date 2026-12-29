@@ -27,6 +27,9 @@ export const API_ROUTES = {
   ADMIN_LEAVES: '/api/admin/leaves',
   ADMIN_ORGANIZATIONS: '/api/admin/organizations',
   ADMIN_INVITATIONS: '/api/admin/invitations',
+  ADMIN_HOLIDAYS: '/api/admin/holidays',
+  ADMIN_AUDIT_LOGS: '/api/admin/audit-logs',
+  CRON_LEAVE_ACCRUAL: '/api/cron/leave-accrual',
   AUTH_INVITE: '/api/auth/invite',
 } as const
 

@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import { and, desc, eq, isNull } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import { writeAuditLog } from '@/adapters/audit/logger'
 import { requirePermission } from '@/adapters/auth/guards'
 import {
   createInvitationToken,
@@ -12,7 +14,8 @@ import {
 } from '@/adapters/auth/repository'
 import { RoleSchema } from '@/adapters/auth/session'
 import { isAdminRole, isSuperAdminUser } from '@/core/config/rbac'
-import { getPool, isDatabaseConfigured } from '@/lib/db'
+import { getDb, schema } from '@/db'
+import { isDatabaseConfigured } from '@/lib/db'
 import { checkRateLimit, getClientKey } from '@/lib/rateLimit'
 
 const CreateInviteSchema = z.object({
@@ -32,49 +35,56 @@ export async function GET() {
   const auth = await requirePermission('members:manage')
   if ('error' in auth) return auth.error
 
-  const stored = await repoFindUserByEmail(auth.user.email)
-  const isSuper = isSuperAdminUser({
-    email: auth.user.email,
-    isRootAdmin: stored?.isRootAdmin,
-  })
-  const ownOrgId = await repoGetUserOrganizationId(auth.user.id)
+  try {
+    const stored = await repoFindUserByEmail(auth.user.email)
+    const isSuper = isSuperAdminUser({
+      email: auth.user.email,
+      isRootAdmin: stored?.isRootAdmin,
+    })
+    const ownOrgId = await repoGetUserOrganizationId(auth.user.id)
 
-  const pool = getPool()
-  const res = isSuper
-    ? await pool.query(
-        `SELECT
-           i.id, i.organization_id, o.name AS organization_name,
-           i.email, i.role, i.expires_at, i.accepted_at, i.revoked_at, i.created_at
-         FROM organization_invitations i
-         JOIN organizations o ON o.id = i.organization_id
-         ORDER BY i.created_at DESC
-         LIMIT 200`,
-      )
-    : await pool.query(
-        `SELECT
-           i.id, i.organization_id, o.name AS organization_name,
-           i.email, i.role, i.expires_at, i.accepted_at, i.revoked_at, i.created_at
-         FROM organization_invitations i
-         JOIN organizations o ON o.id = i.organization_id
-         WHERE i.organization_id = $1
-         ORDER BY i.created_at DESC
-         LIMIT 200`,
-        [ownOrgId],
+    const baseQuery = getDb()
+      .select({
+        id: schema.organizationInvitations.id,
+        organizationId: schema.organizationInvitations.organizationId,
+        organizationName: schema.organizations.name,
+        email: schema.organizationInvitations.email,
+        role: schema.organizationInvitations.role,
+        expiresAt: schema.organizationInvitations.expiresAt,
+        acceptedAt: schema.organizationInvitations.acceptedAt,
+        revokedAt: schema.organizationInvitations.revokedAt,
+        createdAt: schema.organizationInvitations.createdAt,
+      })
+      .from(schema.organizationInvitations)
+      .innerJoin(
+        schema.organizations,
+        eq(schema.organizations.id, schema.organizationInvitations.organizationId),
       )
 
-  return NextResponse.json({
-    invitations: res.rows.map((r) => ({
-      id: String(r.id),
-      organizationId: String(r.organization_id),
-      organizationName: String(r.organization_name),
-      email: String(r.email),
-      role: String(r.role),
-      expiresAt: new Date(r.expires_at as string).getTime(),
-      acceptedAt: r.accepted_at ? new Date(r.accepted_at as string).getTime() : null,
-      revokedAt: r.revoked_at ? new Date(r.revoked_at as string).getTime() : null,
-      createdAt: new Date(r.created_at as string).getTime(),
-    })),
-  })
+    const rows = isSuper
+      ? await baseQuery.orderBy(desc(schema.organizationInvitations.createdAt)).limit(200)
+      : await baseQuery
+          .where(eq(schema.organizationInvitations.organizationId, ownOrgId))
+          .orderBy(desc(schema.organizationInvitations.createdAt))
+          .limit(200)
+
+    return NextResponse.json({
+      invitations: rows.map((row) => ({
+        id: row.id,
+        organizationId: row.organizationId,
+        organizationName: row.organizationName,
+        email: row.email,
+        role: row.role,
+        expiresAt: row.expiresAt.getTime(),
+        acceptedAt: row.acceptedAt ? row.acceptedAt.getTime() : null,
+        revokedAt: row.revokedAt ? row.revokedAt.getTime() : null,
+        createdAt: row.createdAt.getTime(),
+      })),
+    })
+  } catch (err) {
+    console.error('[admin/invitations] list failed:', err)
+    return NextResponse.json({ error: 'Unable to load invitations.' }, { status: 500 })
+  }
 }
 
 export async function POST(request: Request) {
@@ -128,25 +138,27 @@ export async function POST(request: Request) {
       isRootAdmin: stored?.isRootAdmin,
     })
     const ownOrgId = await repoGetUserOrganizationId(auth.user.id)
-    const targetOrgId = isSuper && parsed.data.organizationId
-      ? parsed.data.organizationId
-      : ownOrgId
+    const targetOrgId =
+      isSuper && parsed.data.organizationId ? parsed.data.organizationId : ownOrgId
 
-    const pool = getPool()
-    const orgRes = await pool.query<{ id: string; name: string }>(
-      `SELECT id, name FROM organizations WHERE id = $1 LIMIT 1`,
-      [targetOrgId],
-    )
-    const org = orgRes.rows[0]
+    const db = getDb()
+    const [org] = await db
+      .select({ id: schema.organizations.id, name: schema.organizations.name })
+      .from(schema.organizations)
+      .where(eq(schema.organizations.id, targetOrgId))
+      .limit(1)
+
     if (!org) {
       return NextResponse.json({ error: 'Organization not found.' }, { status: 404 })
     }
 
-    const existingUser = await pool.query(
-      `SELECT id FROM users WHERE email = $1 LIMIT 1`,
-      [normalizedEmail],
-    )
-    if (existingUser.rowCount && existingUser.rowCount > 0) {
+    const [existingUser] = await db
+      .select({ id: schema.users.id })
+      .from(schema.users)
+      .where(eq(schema.users.email, normalizedEmail))
+      .limit(1)
+
+    if (existingUser) {
       return NextResponse.json(
         { error: 'A user with this email already exists.' },
         { status: 409 },
@@ -157,28 +169,42 @@ export async function POST(request: Request) {
     const inviteId = randomUUID()
     const now = new Date()
 
-    const client = await pool.connect()
-    try {
-      await client.query('BEGIN')
-      await client.query(
-        `UPDATE organization_invitations
-         SET revoked_at = $3
-         WHERE organization_id = $1 AND email = $2 AND accepted_at IS NULL AND revoked_at IS NULL`,
-        [org.id, normalizedEmail, now],
+    await db.transaction(async (tx) => {
+      await tx
+        .update(schema.organizationInvitations)
+        .set({ revokedAt: now })
+        .where(
+          and(
+            eq(schema.organizationInvitations.organizationId, org.id),
+            eq(schema.organizationInvitations.email, normalizedEmail),
+            isNull(schema.organizationInvitations.acceptedAt),
+            isNull(schema.organizationInvitations.revokedAt),
+          ),
+        )
+      await tx.insert(schema.organizationInvitations).values({
+        id: inviteId,
+        organizationId: org.id,
+        email: normalizedEmail,
+        role,
+        invitedByUserId: auth.user.id,
+        tokenHash,
+        expiresAt,
+      })
+      await writeAuditLog(
+        {
+          organizationId: org.id,
+          category: 'user',
+          action: 'user.invited',
+          actorUserId: auth.user.id,
+          entityType: 'invitation',
+          entityId: inviteId,
+          summary: `Invited ${normalizedEmail} as ${role}`,
+          metadata: { email: normalizedEmail, role },
+          createdAt: now,
+        },
+        tx,
       )
-      await client.query(
-        `INSERT INTO organization_invitations
-           (id, organization_id, email, role, invited_by_user_id, token_hash, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [inviteId, org.id, normalizedEmail, role, auth.user.id, tokenHash, expiresAt],
-      )
-      await client.query('COMMIT')
-    } catch (err) {
-      await client.query('ROLLBACK')
-      throw err
-    } finally {
-      client.release()
-    }
+    })
 
     const delivery = await sendInvitationEmail({
       request,
@@ -227,33 +253,35 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: 'Invitation id is required.' }, { status: 400 })
   }
 
-  const stored = await repoFindUserByEmail(auth.user.email)
-  const isSuper = isSuperAdminUser({
-    email: auth.user.email,
-    isRootAdmin: stored?.isRootAdmin,
-  })
-  const ownOrgId = await repoGetUserOrganizationId(auth.user.id)
+  try {
+    const stored = await repoFindUserByEmail(auth.user.email)
+    const isSuper = isSuperAdminUser({
+      email: auth.user.email,
+      isRootAdmin: stored?.isRootAdmin,
+    })
+    const ownOrgId = await repoGetUserOrganizationId(auth.user.id)
 
-  const pool = getPool()
-  const res = isSuper
-    ? await pool.query(
-        `UPDATE organization_invitations
-         SET revoked_at = NOW()
-         WHERE id = $1 AND accepted_at IS NULL AND revoked_at IS NULL`,
-        [id],
-      )
-    : await pool.query(
-        `UPDATE organization_invitations
-         SET revoked_at = NOW()
-         WHERE id = $1 AND organization_id = $2 AND accepted_at IS NULL AND revoked_at IS NULL`,
-        [id, ownOrgId],
-      )
+    const conditions = [
+      eq(schema.organizationInvitations.id, id),
+      isNull(schema.organizationInvitations.acceptedAt),
+      isNull(schema.organizationInvitations.revokedAt),
+    ]
+    if (!isSuper) {
+      conditions.push(eq(schema.organizationInvitations.organizationId, ownOrgId))
+    }
 
-  if (!res.rowCount) {
-    return NextResponse.json(
-      { error: 'Pending invitation not found.' },
-      { status: 404 },
-    )
+    const [revoked] = await getDb()
+      .update(schema.organizationInvitations)
+      .set({ revokedAt: new Date() })
+      .where(and(...conditions))
+      .returning({ id: schema.organizationInvitations.id })
+
+    if (!revoked) {
+      return NextResponse.json({ error: 'Pending invitation not found.' }, { status: 404 })
+    }
+    return NextResponse.json({ ok: true })
+  } catch (err) {
+    console.error('[admin/invitations] delete failed:', err)
+    return NextResponse.json({ error: 'Unable to revoke invitation.' }, { status: 500 })
   }
-  return NextResponse.json({ ok: true })
 }

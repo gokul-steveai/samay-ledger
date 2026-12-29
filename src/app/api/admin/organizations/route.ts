@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto'
+import { asc, eq, sql } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import { writeAuditLog } from '@/adapters/audit/logger'
 import { requirePermission } from '@/adapters/auth/guards'
 import { repoFindUserByEmail } from '@/adapters/auth/repository'
 import { isSuperAdminUser } from '@/core/config/rbac'
-import { getPool, isDatabaseConfigured } from '@/lib/db'
+import { getDb, schema } from '@/db'
+import { isDatabaseConfigured } from '@/lib/db'
 
 const CreateOrganizationSchema = z.object({
   name: z.string().min(2).max(100),
@@ -40,6 +43,11 @@ async function assertSuperAdmin() {
   return { user: auth.user }
 }
 
+const DEFAULT_ACCRUALS = [
+  { leaveType: 'pto', accrualFrequency: 'monthly', accrualDaysPerMonth: 1.5, annualCapDays: 18, carryForwardLimitDays: 5 },
+  { leaveType: 'sick', accrualFrequency: 'monthly', accrualDaysPerMonth: 1, annualCapDays: 12, carryForwardLimitDays: 0 },
+] as const
+
 export async function GET() {
   if (!isDatabaseConfigured()) {
     return NextResponse.json(
@@ -51,29 +59,38 @@ export async function GET() {
   const check = await assertSuperAdmin()
   if ('error' in check) return check.error
 
-  const pool = getPool()
-  const res = await pool.query(
-    `SELECT
-       o.id,
-       o.name,
-       o.slug,
-       o.created_at,
-       COUNT(u.id)::int AS member_count
-     FROM organizations o
-     LEFT JOIN users u ON u.organization_id = o.id
-     GROUP BY o.id, o.name, o.slug, o.created_at
-     ORDER BY o.created_at ASC`,
-  )
+  try {
+    const rows = await getDb()
+      .select({
+        id: schema.organizations.id,
+        name: schema.organizations.name,
+        slug: schema.organizations.slug,
+        createdAt: schema.organizations.createdAt,
+        memberCount: sql<number>`count(${schema.users.id})::int`,
+      })
+      .from(schema.organizations)
+      .leftJoin(schema.users, eq(schema.users.organizationId, schema.organizations.id))
+      .groupBy(
+        schema.organizations.id,
+        schema.organizations.name,
+        schema.organizations.slug,
+        schema.organizations.createdAt,
+      )
+      .orderBy(asc(schema.organizations.createdAt))
 
-  return NextResponse.json({
-    organizations: res.rows.map((r) => ({
-      id: String(r.id),
-      name: String(r.name),
-      slug: String(r.slug),
-      memberCount: Number(r.member_count),
-      createdAt: new Date(r.created_at as string).getTime(),
-    })),
-  })
+    return NextResponse.json({
+      organizations: rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        slug: row.slug,
+        memberCount: Number(row.memberCount),
+        createdAt: row.createdAt.getTime(),
+      })),
+    })
+  } catch (err) {
+    console.error('[admin/organizations] list failed:', err)
+    return NextResponse.json({ error: 'Unable to load organizations.' }, { status: 500 })
+  }
 }
 
 export async function POST(request: Request) {
@@ -107,51 +124,41 @@ export async function POST(request: Request) {
     }
 
     const id = randomUUID()
-    const pool = getPool()
-    const client = await pool.connect()
-    try {
-      await client.query('BEGIN')
-      await client.query(
-        `INSERT INTO organizations (id, name, slug) VALUES ($1, $2, $3)`,
-        [id, name, slug],
+    await getDb().transaction(async (tx) => {
+      await tx.insert(schema.organizations).values({ id, name, slug })
+      await tx.insert(schema.organizationWorkPolicies).values({ organizationId: id })
+      await tx
+        .insert(schema.leaveAccrualPolicies)
+        .values(DEFAULT_ACCRUALS.map((policy) => ({ organizationId: id, ...policy })))
+      await writeAuditLog(
+        {
+          organizationId: id,
+          category: 'organization',
+          action: 'organization.created',
+          actorUserId: check.user.id,
+          entityType: 'organization',
+          entityId: id,
+          summary: `Created organization ${name} (${slug})`,
+          metadata: { slug },
+        },
+        tx,
       )
-      await client.query(
-        `INSERT INTO organization_work_policies (organization_id) VALUES ($1)`,
-        [id],
-      )
-      const defaults = [
-        ['pto', 1.5, 18, 5],
-        ['sick', 1, 12, 0],
-        ['half_day', 0.5, 6, 0],
-        ['holiday', 0, 0, 0],
-      ]
-      for (const [leaveType, monthly, annualCap, carryForward] of defaults) {
-        await client.query(
-          `INSERT INTO leave_accrual_policies
-             (organization_id, leave_type, accrual_days_per_month, annual_cap_days, carry_forward_limit_days)
-           VALUES ($1, $2, $3, $4, $5)`,
-          [id, leaveType, monthly, annualCap, carryForward],
-        )
-      }
-      await client.query('COMMIT')
-      return NextResponse.json(
-        { organization: { id, name, slug, memberCount: 0 } },
-        { status: 201 },
-      )
-    } catch (err) {
-      await client.query('ROLLBACK')
-      const code = (err as { code?: string }).code
-      if (code === '23505') {
-        return NextResponse.json(
-          { error: 'An organization with this slug already exists.' },
-          { status: 409 },
-        )
-      }
-      throw err
-    } finally {
-      client.release()
-    }
+    })
+
+    return NextResponse.json(
+      { organization: { id, name, slug, memberCount: 0 } },
+      { status: 201 },
+    )
   } catch (err) {
+    const code =
+      (err as { code?: string; cause?: { code?: string } }).code ??
+      (err as { cause?: { code?: string } }).cause?.code
+    if (code === '23505') {
+      return NextResponse.json(
+        { error: 'An organization with this slug already exists.' },
+        { status: 409 },
+      )
+    }
     console.error('[admin/organizations] create failed:', err)
     return NextResponse.json({ error: 'Unable to create organization.' }, { status: 500 })
   }

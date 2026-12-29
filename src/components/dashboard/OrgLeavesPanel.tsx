@@ -104,6 +104,39 @@ export function OrgLeavesPanel() {
     }
   }
 
+  const handleQuickBonus = async () => {
+    if (!selectedUserId) {
+      toast.error('Select an employee first')
+      return
+    }
+    setSubmitting(true)
+    try {
+      const res = await fetch(API_ROUTES.ADMIN_LEAVES, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'adjust_balance',
+          userId: selectedUserId,
+          leaveType: 'pto',
+          deltaDays: 1,
+          reason: reason.trim() || 'Bonus leave (worked on day off)',
+        }),
+      })
+      const json = (await res.json()) as { ok?: boolean; error?: string }
+      if (!res.ok || !json.ok) {
+        toast.error(json.error ?? 'Unable to grant bonus leave')
+        return
+      }
+      toast.success('Granted +1 bonus PTO day')
+      setReason('')
+      await loadData()
+    } catch {
+      toast.error('Network error granting bonus leave')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   const handleAdjust = async (e: React.FormEvent) => {
     e.preventDefault()
     const delta = Number(deltaDays)
@@ -181,8 +214,6 @@ export function OrgLeavesPanel() {
           >
             <option value="pto">PTO</option>
             <option value="sick">Sick</option>
-            <option value="half_day">Half Day</option>
-            <option value="holiday">Holiday</option>
           </select>
 
           <input
@@ -199,6 +230,15 @@ export function OrgLeavesPanel() {
             }}
           />
 
+          <button
+            type="button"
+            disabled={submitting || !selectedUserId}
+            onClick={() => void handleQuickBonus()}
+            className="chrono-btn-ghost px-3 py-2 text-xs cursor-pointer disabled:opacity-50"
+            title="Settle worked day off with +1 PTO day"
+          >
+            +1 Bonus Leave
+          </button>
           <button
             type="submit"
             disabled={submitting || !selectedUserId}

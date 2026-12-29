@@ -69,7 +69,8 @@ export async function PATCH(request: Request) {
 
     const updated = await repoUpdateUserRole(parsed.data.email, parsed.data.role)
     return NextResponse.json({ user: updated })
-  } catch {
-    return NextResponse.json({ error: 'Malformed JSON body' }, { status: 400 })
+  } catch (err) {
+    console.error('[auth/me] role update failed:', err)
+    return NextResponse.json({ error: 'Unable to update member role.' }, { status: 500 })
   }
 }

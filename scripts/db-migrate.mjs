@@ -106,20 +106,21 @@ async function run() {
     )
 
     const defaultAccrualPolicies = [
-      ['pto', 1.5, 18, 5],
-      ['sick', 1, 12, 0],
-      ['half_day', 0.5, 6, 0],
-      ['holiday', 0, 0, 0],
+      ['pto', 'monthly', 1.5, 18, 5],
+      ['sick', 'monthly', 1, 12, 0],
     ]
-    for (const [leaveType, monthly, annualCap, carryForward] of defaultAccrualPolicies) {
+    for (const [leaveType, frequency, rate, annualCap, carryForward] of defaultAccrualPolicies) {
       await client.query(
         `INSERT INTO leave_accrual_policies
-           (organization_id, leave_type, accrual_days_per_month, annual_cap_days, carry_forward_limit_days)
-         VALUES ($1, $2, $3, $4, $5)
+           (organization_id, leave_type, accrual_frequency, accrual_days_per_month, annual_cap_days, carry_forward_limit_days)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (organization_id, leave_type) DO NOTHING`,
-        [defaultOrgId, leaveType, monthly, annualCap, carryForward],
+        [defaultOrgId, leaveType, frequency, rate, annualCap, carryForward],
       )
     }
+    await client.query(
+      `DELETE FROM leave_accrual_policies WHERE leave_type IN ('half_day', 'holiday')`,
+    )
 
     const existingAdmin = await client.query(
       'SELECT id FROM users WHERE email = $1',
@@ -158,6 +159,59 @@ async function run() {
 
     await client.query(
       `UPDATE users SET organization_id = $1 WHERE organization_id IS NULL`,
+      [defaultOrgId],
+    )
+
+    // Backfill existing leave_audit_logs and digest_logs into unified audit_logs (idempotent)
+    await client.query(
+      `INSERT INTO audit_logs
+         (id, organization_id, category, action, actor_user_id, target_user_id, entity_type, entity_id, summary, metadata, created_at)
+       SELECT
+         la.id,
+         COALESCE(u.organization_id, $1),
+         'leave',
+         'leave.' || la.action,
+         la.actor_user_id,
+         la.user_id,
+         'leave_entry',
+         la.leave_entry_id,
+         COALESCE(NULLIF(la.reason, ''), 'Leave ' || la.action || ' (' || la.delta_days || 'd ' || la.leave_type || ')'),
+         jsonb_build_object(
+           'leaveType', la.leave_type,
+           'deltaDays', la.delta_days,
+           'balanceBefore', la.balance_before,
+           'balanceAfter', la.balance_after
+         ),
+         la.created_at
+       FROM leave_audit_logs la
+       LEFT JOIN users u ON u.id = la.user_id
+       ON CONFLICT (id) DO NOTHING`,
+      [defaultOrgId],
+    )
+
+    await client.query(
+      `INSERT INTO audit_logs
+         (id, organization_id, category, action, actor_user_id, target_user_id, entity_type, entity_id, summary, metadata, created_at)
+       SELECT
+         dl.id,
+         COALESCE(u.organization_id, $1),
+         'email',
+         'email.' || dl.status,
+         dl.user_id,
+         dl.user_id,
+         'digest_log',
+         dl.id,
+         dl.subject || ' -> ' || dl.recipient,
+         jsonb_build_object(
+           'period', dl.period,
+           'recipient', dl.recipient,
+           'status', dl.status,
+           'summaryHash', dl.summary_hash
+         ),
+         dl.sent_at
+       FROM digest_logs dl
+       LEFT JOIN users u ON u.id = dl.user_id
+       ON CONFLICT (id) DO NOTHING`,
       [defaultOrgId],
     )
   } finally {
