@@ -2,6 +2,7 @@ node_modules
 .next
 out
 .git
+.github
 .env
 .env.*
 !.env.example
@@ -9,6 +10,14 @@ coverage
 playwright-report
 test-results
 *.log
+*.md
 .DS_Store
 docs
 .agents
+docker-compose.yml
+vercel.json
+drizzle.config.*
+eslint.config.*
+vitest.config.*
+src/**/*.test.ts
+src/**/*.test.tsx
