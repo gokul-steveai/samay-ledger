@@ -59,8 +59,31 @@ export function OrgAuditLogsPanel() {
   }, [])
 
   useEffect(() => {
-    void loadLogs(category)
-  }, [category, loadLogs])
+    let active = true
+    const qs =
+      category && category !== 'all'
+        ? `?category=${encodeURIComponent(category)}`
+        : ''
+    fetch(`${API_ROUTES.ADMIN_AUDIT_LOGS}${qs}`, { cache: 'no-store' })
+      .then((res) => res.json().then((json) => ({ ok: res.ok, json })))
+      .then(({ ok, json }: { ok: boolean; json: { logs?: AuditLogRow[]; error?: string } }) => {
+        if (!active) return
+        if (!ok) {
+          toast.error(json.error ?? 'Unable to load audit logs')
+          return
+        }
+        setLogs(json.logs ?? [])
+      })
+      .catch(() => {
+        if (active) toast.error('Network error loading audit logs')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [category])
 
   return (
     <div className="space-y-4">

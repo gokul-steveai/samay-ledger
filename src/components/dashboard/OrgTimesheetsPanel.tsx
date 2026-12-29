@@ -74,8 +74,43 @@ export function OrgTimesheetsPanel() {
   }, [newUserId])
 
   useEffect(() => {
-    void loadData(filterUserId)
-  }, [filterUserId, loadData])
+    let active = true
+    const qs = filterUserId ? `?userId=${encodeURIComponent(filterUserId)}` : ''
+    fetch(`${API_ROUTES.ADMIN_TIMESHEETS}${qs}`, { cache: 'no-store' })
+      .then((res) => res.json().then((json) => ({ ok: res.ok, json })))
+      .then(
+        ({
+          ok,
+          json,
+        }: {
+          ok: boolean
+          json: {
+            employees?: EmployeeOption[]
+            sessions?: AdminSessionRow[]
+            error?: string
+          }
+        }) => {
+          if (!active) return
+          if (!ok) {
+            toast.error(json.error ?? 'Unable to load timesheets')
+            return
+          }
+          const nextEmployees = json.employees ?? []
+          setEmployees(nextEmployees)
+          setNewUserId((prev) => prev || nextEmployees[0]?.id || '')
+          setSessions(json.sessions ?? [])
+        },
+      )
+      .catch(() => {
+        if (active) toast.error('Network error loading timesheets')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [filterUserId])
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()

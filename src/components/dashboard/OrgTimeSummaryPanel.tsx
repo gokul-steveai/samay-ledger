@@ -98,8 +98,38 @@ export function OrgTimeSummaryPanel() {
   }, [])
 
   useEffect(() => {
-    void loadSummary(range.from, range.to)
-  }, [loadSummary, range.from, range.to])
+    let active = true
+    fetch(
+      `${API_ROUTES.ADMIN_TIME_SUMMARY}?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`,
+      { cache: 'no-store' },
+    )
+      .then((res) => res.json().then((json) => ({ ok: res.ok, json })))
+      .then(
+        ({
+          ok,
+          json,
+        }: {
+          ok: boolean
+          json: SummaryResponse & { error?: string }
+        }) => {
+          if (!active) return
+          if (!ok) {
+            toast.error(json.error ?? 'Unable to load time summary')
+            return
+          }
+          setData(json)
+        },
+      )
+      .catch(() => {
+        if (active) toast.error('Network error loading time summary')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [range.from, range.to])
 
   const totals = data?.totals
   const totalMinutes = totals?.totalMinutes ?? 0

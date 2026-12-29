@@ -64,8 +64,42 @@ export function OrgLeavesPanel() {
   }, [selectedUserId])
 
   useEffect(() => {
-    void loadData()
-  }, [loadData])
+    let active = true
+    fetch(API_ROUTES.ADMIN_LEAVES, { cache: 'no-store' })
+      .then((res) => res.json().then((json) => ({ ok: res.ok, json })))
+      .then(
+        ({
+          ok,
+          json,
+        }: {
+          ok: boolean
+          json: {
+            leaves?: OrgLeaveRow[]
+            employees?: OrgEmployeeBalances[]
+            error?: string
+          }
+        }) => {
+          if (!active) return
+          if (!ok) {
+            toast.error(json.error ?? 'Unable to load organization leaves')
+            return
+          }
+          setLeaves(json.leaves ?? [])
+          const nextEmployees = json.employees ?? []
+          setEmployees(nextEmployees)
+          setSelectedUserId((prev) => prev || nextEmployees[0]?.userId || '')
+        },
+      )
+      .catch(() => {
+        if (active) toast.error('Network error loading organization leaves')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
 
   const handleReview = async (leaveId: string, status: 'approved' | 'rejected') => {
     try {

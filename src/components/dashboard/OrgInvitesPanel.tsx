@@ -30,6 +30,7 @@ export function OrgInvitesPanel({ isSuperAdmin }: { isSuperAdmin: boolean }) {
   const [orgs, setOrgs] = useState<OrganizationRow[]>([])
   const [invites, setInvites] = useState<InvitationRow[]>([])
   const [loading, setLoading] = useState(true)
+  const [nowMs] = useState(() => Date.now())
 
   const [newOrgName, setNewOrgName] = useState('')
   const [creatingOrg, setCreatingOrg] = useState(false)
@@ -72,8 +73,39 @@ export function OrgInvitesPanel({ isSuperAdmin }: { isSuperAdmin: boolean }) {
   }, [inviteOrgId, isSuperAdmin])
 
   useEffect(() => {
-    void loadData()
-  }, [loadData])
+    let active = true
+    Promise.all([
+      fetch(API_ROUTES.ADMIN_INVITATIONS, { cache: 'no-store' }).then((res) =>
+        res.json().then((json) => ({ ok: res.ok, json })),
+      ),
+      isSuperAdmin
+        ? fetch(API_ROUTES.ADMIN_ORGANIZATIONS, { cache: 'no-store' }).then((res) =>
+            res.json().then((json) => ({ ok: res.ok, json })),
+          )
+        : Promise.resolve(null),
+    ])
+      .then(([invResult, orgResult]) => {
+        if (!active) return
+        if (invResult.ok) {
+          setInvites((invResult.json as { invitations?: InvitationRow[] }).invitations ?? [])
+        }
+        if (orgResult && orgResult.ok) {
+          const list =
+            (orgResult.json as { organizations?: OrganizationRow[] }).organizations ?? []
+          setOrgs(list)
+          setInviteOrgId((prev) => prev || list[0]?.id || '')
+        }
+      })
+      .catch(() => {
+        if (active) toast.error('Unable to load organizations and invitations')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [isSuperAdmin])
 
   const handleCreateOrg = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -159,7 +191,7 @@ export function OrgInvitesPanel({ isSuperAdmin }: { isSuperAdmin: boolean }) {
   const getStatus = (row: InvitationRow): string => {
     if (row.acceptedAt) return 'accepted'
     if (row.revokedAt) return 'revoked'
-    if (row.expiresAt <= Date.now()) return 'expired'
+    if (row.expiresAt <= nowMs) return 'expired'
     return 'pending'
   }
 
