@@ -8,6 +8,7 @@ import {
 } from '@/adapters/auth/session'
 import {
   repoFindUserByEmail,
+  repoGetUserOrganizationId,
   repoListPublicUsers,
   repoUpdateUserRole,
 } from '@/adapters/auth/repository'
@@ -21,7 +22,7 @@ export async function GET() {
     return NextResponse.json({ user: null, members: [] })
   }
   const members = hasPermission(user.role, 'members:manage')
-    ? await repoListPublicUsers()
+    ? await repoListPublicUsers(await repoGetUserOrganizationId(user.id))
     : []
   return NextResponse.json({ user, members })
 }

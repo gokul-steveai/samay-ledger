@@ -82,6 +82,45 @@ async function run() {
       }
     }
 
+    const defaultOrgSlug = 'default'
+    const defaultOrgName = process.env.DEFAULT_ORG_NAME || 'Default Organization'
+    let orgRes = await client.query(
+      'SELECT id FROM organizations WHERE slug = $1 LIMIT 1',
+      [defaultOrgSlug],
+    )
+    let defaultOrgId = orgRes.rows[0]?.id
+    if (!defaultOrgId) {
+      defaultOrgId = randomUUID()
+      await client.query(
+        `INSERT INTO organizations (id, name, slug) VALUES ($1, $2, $3)`,
+        [defaultOrgId, defaultOrgName, defaultOrgSlug],
+      )
+      console.log(`[seeded] default organization -> ${defaultOrgName}`)
+    }
+
+    await client.query(
+      `INSERT INTO organization_work_policies (organization_id)
+       VALUES ($1)
+       ON CONFLICT (organization_id) DO NOTHING`,
+      [defaultOrgId],
+    )
+
+    const defaultAccrualPolicies = [
+      ['pto', 1.5, 18, 5],
+      ['sick', 1, 12, 0],
+      ['half_day', 0.5, 6, 0],
+      ['holiday', 0, 0, 0],
+    ]
+    for (const [leaveType, monthly, annualCap, carryForward] of defaultAccrualPolicies) {
+      await client.query(
+        `INSERT INTO leave_accrual_policies
+           (organization_id, leave_type, accrual_days_per_month, annual_cap_days, carry_forward_limit_days)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (organization_id, leave_type) DO NOTHING`,
+        [defaultOrgId, leaveType, monthly, annualCap, carryForward],
+      )
+    }
+
     const existingAdmin = await client.query(
       'SELECT id FROM users WHERE email = $1',
       [ROOT_ADMIN_EMAIL],
@@ -94,10 +133,11 @@ async function run() {
         )
       } else {
         await client.query(
-          `INSERT INTO users (id, name, email, password_hash, role, is_root_admin, email_verified_at)
-           VALUES ($1, $2, $3, $4, 'admin', TRUE, NOW())`,
+          `INSERT INTO users (id, organization_id, name, email, password_hash, role, is_root_admin, email_verified_at)
+           VALUES ($1, $2, $3, $4, $5, 'admin', TRUE, NOW())`,
           [
             randomUUID(),
+            defaultOrgId,
             ROOT_ADMIN_NAME,
             ROOT_ADMIN_EMAIL,
             hashPassword(adminPassword),
@@ -108,11 +148,18 @@ async function run() {
     } else {
       await client.query(
         `UPDATE users
-         SET email_verified_at = COALESCE(email_verified_at, NOW())
+         SET email_verified_at = COALESCE(email_verified_at, NOW()),
+             organization_id = COALESCE(organization_id, $1)
          WHERE is_root_admin = TRUE`,
+        [defaultOrgId],
       )
       console.log(`[ok] root admin already exists -> ${ROOT_ADMIN_EMAIL}`)
     }
+
+    await client.query(
+      `UPDATE users SET organization_id = $1 WHERE organization_id IS NULL`,
+      [defaultOrgId],
+    )
   } finally {
     client.release()
     await pool.end()

@@ -381,6 +381,16 @@ export const useChronoStore = create<ChronoState>((set, get) => {
     },
 
     async addLeave(input) {
+      const overlapping = get().leaves.find(
+        (l) => l.startDateKey <= input.endDateKey && l.endDateKey >= input.startDateKey,
+      )
+      if (overlapping) {
+        throw new Error(
+          overlapping.startDateKey === overlapping.endDateKey
+            ? `Leave is already applied for ${overlapping.startDateKey}.`
+            : `Leave overlaps an existing entry (${overlapping.startDateKey} to ${overlapping.endDateKey}).`,
+        )
+      }
       const entry: LeaveEntry = {
         id: createId(),
         ...input,

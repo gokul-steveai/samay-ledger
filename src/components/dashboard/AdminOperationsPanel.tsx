@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { CheckCircle2, Lock, Mail, ShieldCheck, Users, XCircle } from 'lucide-react'
+import { CheckCircle2, Lock, Mail, ShieldCheck, Trash2, Users, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { MetricCard } from '@/components/ui/MetricCard'
@@ -35,6 +35,7 @@ export function AdminOperationsPanel({
   health,
   canAdmin,
   onChangeRole,
+  onRemoveUser,
 }: {
   authUser: ClientUser | null
   members: Array<ClientUser & { isRootAdmin?: boolean }>
@@ -42,6 +43,7 @@ export function AdminOperationsPanel({
   health: HealthStatus | null
   canAdmin: boolean
   onChangeRole: (email: string, role: Role) => Promise<{ ok: boolean; error?: string }>
+  onRemoveUser?: (userId: string) => Promise<{ ok: boolean; error?: string }>
 }) {
   const [testingEmail, setTestingEmail] = useState(false)
   const [smtpResult, setSmtpResult] = useState<{ ok: boolean; message: string } | null>(null)
@@ -184,27 +186,43 @@ export function AdminOperationsPanel({
                         locked
                       </span>
                     ) : (
-                      <select
-                        value={m.role}
-                        onChange={async (e) => {
-                          const next = e.target.value as Role
-                          const res = await onChangeRole(m.email, next)
-                          if (res.ok) toast.success(`${m.name} → ${ROLE_LABELS[next]}`)
-                          else toast.error(res.error ?? 'Role update failed')
-                        }}
-                        className="rounded-lg border px-2 py-1 text-xs outline-none"
-                        style={{
-                          background: 'var(--canvas)',
-                          borderColor: 'var(--border-strong)',
-                          color: 'var(--ink)',
-                        }}
-                      >
-                        {ALL_ROLES.map((r) => (
-                          <option key={r} value={r}>
-                            {ROLE_LABELS[r]}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={m.role}
+                          onChange={async (e) => {
+                            const next = e.target.value as Role
+                            const res = await onChangeRole(m.email, next)
+                            if (res.ok) toast.success(`${m.name} → ${ROLE_LABELS[next]}`)
+                            else toast.error(res.error ?? 'Role update failed')
+                          }}
+                          className="rounded-lg border px-2 py-1 text-xs outline-none"
+                          style={{
+                            background: 'var(--canvas)',
+                            borderColor: 'var(--border-strong)',
+                            color: 'var(--ink)',
+                          }}
+                        >
+                          {ALL_ROLES.map((r) => (
+                            <option key={r} value={r}>
+                              {ROLE_LABELS[r]}
+                            </option>
+                          ))}
+                        </select>
+                        {onRemoveUser && authUser?.id !== m.id && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await onRemoveUser(m.id)
+                              if (res.ok) toast.success(`Removed ${m.name}`)
+                              else toast.error(res.error ?? 'Unable to remove user')
+                            }}
+                            className="chrono-btn-ghost p-1 cursor-pointer"
+                            title={`Remove ${m.name}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 )

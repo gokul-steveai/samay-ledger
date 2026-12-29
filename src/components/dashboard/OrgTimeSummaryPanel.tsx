@@ -1,0 +1,232 @@
+'use client'
+
+import { useCallback, useEffect, useState } from 'react'
+import { RefreshCw } from 'lucide-react'
+import { toast } from 'sonner'
+import { EmptyState } from '@/components/ui/EmptyState'
+import { MetricCard } from '@/components/ui/MetricCard'
+import { API_ROUTES } from '@/core/config/constants'
+import { ROLE_LABELS, type Role } from '@/core/config/rbac'
+import { formatDuration } from '@/core/utils/date'
+
+interface EmployeeSummary {
+  userId: string
+  name: string
+  email: string
+  role: string
+  totalMinutes: number
+  billableMinutes: number
+  sessionCount: number
+  lastWorkedDate: string | null
+  leaveHours: number
+  leaveCount: number
+}
+
+interface SummaryResponse {
+  organization: { id: string; name: string; slug: string } | null
+  range: { from: string; to: string }
+  totals: {
+    totalMinutes: number
+    billableMinutes: number
+    sessionCount: number
+    leaveHours: number
+    activeEmployees: number
+  }
+  employees: EmployeeSummary[]
+}
+
+function getMonthRange(): { from: string; to: string } {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const lastDay = new Date(y, now.getMonth() + 1, 0).getDate()
+  return {
+    from: `${y}-${m}-01`,
+    to: `${y}-${m}-${String(lastDay).padStart(2, '0')}`,
+  }
+}
+
+export function OrgTimeSummaryPanel() {
+  const [range, setRange] = useState(() => getMonthRange())
+  const [data, setData] = useState<SummaryResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+
+  const loadSummary = useCallback(async (from: string, to: string) => {
+    setLoading(true)
+    try {
+      const res = await fetch(
+        `${API_ROUTES.ADMIN_TIME_SUMMARY}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+        { cache: 'no-store' },
+      )
+      const json = (await res.json()) as SummaryResponse & { error?: string }
+      if (!res.ok) {
+        toast.error(json.error ?? 'Unable to load time summary')
+        return
+      }
+      setData(json)
+    } catch {
+      toast.error('Network error loading time summary')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadSummary(range.from, range.to)
+  }, [loadSummary, range.from, range.to])
+
+  const totals = data?.totals
+
+  return (
+    <div className="space-y-4">
+      <div className="chrono-card flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>
+            Organization Time Summary
+          </h2>
+          <p className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+            {data?.organization
+              ? `${data.organization.name} · aggregated employee hours and leave`
+              : 'Aggregated employee hours and leave'}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="date"
+            value={range.from}
+            onChange={(e) => setRange((prev) => ({ ...prev, from: e.target.value }))}
+            className="rounded-lg border px-2.5 py-1.5 text-xs font-mono-tabular outline-none"
+            style={{
+              background: 'var(--canvas)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--ink)',
+            }}
+          />
+          <span className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+            to
+          </span>
+          <input
+            type="date"
+            value={range.to}
+            onChange={(e) => setRange((prev) => ({ ...prev, to: e.target.value }))}
+            className="rounded-lg border px-2.5 py-1.5 text-xs font-mono-tabular outline-none"
+            style={{
+              background: 'var(--canvas)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--ink)',
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => void loadSummary(range.from, range.to)}
+            className="chrono-btn-ghost inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <MetricCard
+          label="Total Logged"
+          value={formatDuration(totals?.totalMinutes ?? 0)}
+          sub={`${totals?.sessionCount ?? 0} sessions`}
+          color="var(--accent)"
+        />
+        <MetricCard
+          label="Billable Time"
+          value={formatDuration(totals?.billableMinutes ?? 0)}
+          sub="within selected range"
+        />
+        <MetricCard
+          label="Active Employees"
+          value={String(totals?.activeEmployees ?? 0)}
+          sub={`of ${data?.employees.length ?? 0} total`}
+          color="var(--covered)"
+        />
+        <MetricCard
+          label="Leave Credited"
+          value={`${(totals?.leaveHours ?? 0).toFixed(1)}h`}
+          sub="approved and pending"
+        />
+      </div>
+
+      <div className="chrono-card overflow-x-auto">
+        {loading && !data ? (
+          <EmptyState message="Loading organization time summary..." />
+        ) : !data || data.employees.length === 0 ? (
+          <EmptyState message="No employees found for this organization." />
+        ) : (
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr
+                className="border-b font-mono-tabular text-[11px] uppercase tracking-wider"
+                style={{ borderColor: 'var(--border)', color: 'var(--ink-muted)' }}
+              >
+                <th className="py-2 pr-3">Employee</th>
+                <th className="py-2 px-3">Role</th>
+                <th className="py-2 px-3 text-right">Logged</th>
+                <th className="py-2 px-3 text-right">Billable</th>
+                <th className="py-2 px-3 text-right">Sessions</th>
+                <th className="py-2 px-3 text-right">Leave</th>
+                <th className="py-2 pl-3 text-right">Last Active</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y" style={{ borderColor: 'var(--border)' }}>
+              {data.employees.map((emp) => (
+                <tr key={emp.userId}>
+                  <td className="py-2.5 pr-3">
+                    <div className="font-semibold" style={{ color: 'var(--ink)' }}>
+                      {emp.name}
+                    </div>
+                    <div
+                      className="font-mono-tabular text-[11px]"
+                      style={{ color: 'var(--ink-muted)' }}
+                    >
+                      {emp.email}
+                    </div>
+                  </td>
+                  <td className="py-2.5 px-3" style={{ color: 'var(--ink-muted)' }}>
+                    {ROLE_LABELS[emp.role as Role] ?? emp.role}
+                  </td>
+                  <td
+                    className="py-2.5 px-3 text-right font-mono-tabular font-medium"
+                    style={{ color: 'var(--ink)' }}
+                  >
+                    {formatDuration(emp.totalMinutes)}
+                  </td>
+                  <td
+                    className="py-2.5 px-3 text-right font-mono-tabular"
+                    style={{ color: 'var(--ink-muted)' }}
+                  >
+                    {formatDuration(emp.billableMinutes)}
+                  </td>
+                  <td
+                    className="py-2.5 px-3 text-right font-mono-tabular"
+                    style={{ color: 'var(--ink-muted)' }}
+                  >
+                    {emp.sessionCount}
+                  </td>
+                  <td
+                    className="py-2.5 px-3 text-right font-mono-tabular"
+                    style={{ color: 'var(--ink-muted)' }}
+                  >
+                    {emp.leaveHours.toFixed(1)}h
+                  </td>
+                  <td
+                    className="py-2.5 pl-3 text-right font-mono-tabular"
+                    style={{ color: 'var(--ink-muted)' }}
+                  >
+                    {emp.lastWorkedDate ?? 'None'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  )
+}
