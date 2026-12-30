@@ -126,6 +126,13 @@ export async function createUser(input: {
         .returning()
       if (!row) throw new Error('INSERT_FAILED')
 
+      await tx.insert(schema.organizationMemberships).values({
+        organizationId: defaultOrgId,
+        userId,
+        role: input.role ?? 'member',
+        status: 'active',
+      })
+
       await tx.insert(schema.emailVerificationTokens).values({
         id: randomUUID(),
         userId,
@@ -227,18 +234,103 @@ export async function replaceVerificationToken(input: {
   })
 }
 
+export interface UserOrganizationSummary {
+  id: string
+  name: string
+  slug: string
+  role: Role
+  status: string
+}
+
+export async function listUserOrganizations(
+  userId: string,
+): Promise<UserOrganizationSummary[]> {
+  const rows = await getDb()
+    .select({
+      id: schema.organizations.id,
+      name: schema.organizations.name,
+      slug: schema.organizations.slug,
+      role: schema.organizationMemberships.role,
+      status: schema.organizationMemberships.status,
+    })
+    .from(schema.organizationMemberships)
+    .innerJoin(
+      schema.organizations,
+      eq(schema.organizations.id, schema.organizationMemberships.organizationId),
+    )
+    .where(
+      and(
+        eq(schema.organizationMemberships.userId, userId),
+        eq(schema.organizationMemberships.status, 'active'),
+      ),
+    )
+    .orderBy(asc(schema.organizations.name))
+
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    slug: row.slug,
+    role: row.role as Role,
+    status: row.status,
+  }))
+}
+
+export async function findMembership(organizationId: string, userId: string) {
+  const [row] = await getDb()
+    .select()
+    .from(schema.organizationMemberships)
+    .where(
+      and(
+        eq(schema.organizationMemberships.organizationId, organizationId),
+        eq(schema.organizationMemberships.userId, userId),
+        eq(schema.organizationMemberships.status, 'active'),
+      ),
+    )
+    .limit(1)
+  return row ?? null
+}
+
+export async function upsertMembership(input: {
+  organizationId: string
+  userId: string
+  role: Role
+}): Promise<void> {
+  const now = new Date()
+  await getDb()
+    .insert(schema.organizationMemberships)
+    .values({
+      organizationId: input.organizationId,
+      userId: input.userId,
+      role: input.role,
+      status: 'active',
+      joinedAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [
+        schema.organizationMemberships.organizationId,
+        schema.organizationMemberships.userId,
+      ],
+      set: {
+        role: input.role,
+        status: 'active',
+        updatedAt: now,
+      },
+    })
+}
+
 export async function listPublicUsers(
   organizationId?: string,
 ): Promise<Array<AuthUser & { isRootAdmin: boolean }>> {
   const baseQuery = getDb().select().from(schema.users)
   const rows = organizationId
     ? await baseQuery
-        .where(eq(schema.users.organizationId, organizationId))
-        .orderBy(desc(schema.users.isRootAdmin), asc(schema.users.createdAt))
+      .where(eq(schema.users.organizationId, organizationId))
+      .orderBy(desc(schema.users.isRootAdmin), asc(schema.users.createdAt))
     : await baseQuery.orderBy(
-        desc(schema.users.isRootAdmin),
-        asc(schema.users.createdAt),
-      )
+      desc(schema.users.isRootAdmin),
+      asc(schema.users.createdAt),
+    )
   return rows.map((row) => {
     const s = rowToStored(row)
     return {

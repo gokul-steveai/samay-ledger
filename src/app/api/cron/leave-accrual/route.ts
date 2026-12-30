@@ -83,6 +83,7 @@ export async function POST(request: Request) {
           await tx
             .insert(schema.leaveBalances)
             .values({
+              organizationId: policy.organizationId,
               userId: employee.id,
               leaveType: policy.leaveType,
               balanceDays: 0,
@@ -95,6 +96,7 @@ export async function POST(request: Request) {
             .from(schema.leaveBalances)
             .where(
               and(
+                eq(schema.leaveBalances.organizationId, policy.organizationId),
                 eq(schema.leaveBalances.userId, employee.id),
                 eq(schema.leaveBalances.leaveType, policy.leaveType),
               ),
@@ -114,6 +116,7 @@ export async function POST(request: Request) {
             .set({ balanceDays: after, updatedAt: now })
             .where(
               and(
+                eq(schema.leaveBalances.organizationId, policy.organizationId),
                 eq(schema.leaveBalances.userId, employee.id),
                 eq(schema.leaveBalances.leaveType, policy.leaveType),
               ),
@@ -122,6 +125,7 @@ export async function POST(request: Request) {
           const reason = `Scheduled ${frequency.replace('_', ' ')} accrual`
           await tx.insert(schema.leaveAuditLogs).values({
             id: randomUUID(),
+            organizationId: policy.organizationId,
             userId: employee.id,
             actorUserId: null,
             leaveType: policy.leaveType,

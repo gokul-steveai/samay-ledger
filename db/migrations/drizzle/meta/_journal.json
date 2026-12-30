@@ -57,6 +57,20 @@
       "when": 1798614889339,
       "tag": "0007_calm_skreet",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798635000912,
+      "tag": "0008_quiet_phantom_reporter",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798635354766,
+      "tag": "0009_wealthy_nemesis",
+      "breakpoints": true
     }
   ]
 }

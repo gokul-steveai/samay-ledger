@@ -12,6 +12,7 @@ const TokenPayloadSchema = z.object({
   name: z.string().min(1),
   email: z.email(),
   role: RoleSchema,
+  activeOrgId: z.string().min(1).optional(),
   createdAt: z.number(),
   exp: z.number(),
 })
@@ -21,6 +22,7 @@ export interface AuthUser {
   name: string
   email: string
   role: Role
+  activeOrgId?: string
   createdAt: number
 }
 
@@ -95,6 +97,7 @@ export function createSessionToken(user: AuthUser): string {
     name: user.name,
     email: user.email,
     role: user.role,
+    ...(user.activeOrgId ? { activeOrgId: user.activeOrgId } : {}),
     createdAt: user.createdAt,
     exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
   }
@@ -124,6 +127,7 @@ export function verifySessionToken(token: string | undefined): AuthUser | null {
       name: parsed.data.name,
       email: parsed.data.email,
       role: parsed.data.role,
+      ...(parsed.data.activeOrgId ? { activeOrgId: parsed.data.activeOrgId } : {}),
       createdAt: parsed.data.createdAt,
     }
   } catch {

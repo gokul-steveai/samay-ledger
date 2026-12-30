@@ -153,6 +153,7 @@ export async function reviewRegularization(input: {
 
       await tx.insert(schema.timeSessions).values({
         id: randomUUID(),
+        organizationId,
         userId: existing.userId,
         workDate: existing.workDate,
         startAt,

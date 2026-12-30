@@ -253,6 +253,7 @@ export async function POST(request: Request) {
 
           await db.insert(schema.digestLogs).values({
             id: randomUUID(),
+            organizationId: org.id,
             userId: employee.id,
             period: 'short_time',
             recipient,

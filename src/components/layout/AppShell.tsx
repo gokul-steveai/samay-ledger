@@ -43,6 +43,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const authHydrated = useAuthStore((state) => state.hydrated)
   const authUser = useAuthStore((state) => state.user)
+  const organizations = useAuthStore((state) => state.organizations)
+  const switchOrganization = useAuthStore((state) => state.switchOrganization)
   const logout = useAuthStore((state) => state.logout)
   const canWriteSessions = useAuthStore((state) => state.can('sessions:write'))
   const canAdmin = useAuthStore((state) => state.can('members:manage'))
@@ -177,10 +179,24 @@ export function AppShell({ children }: { children: ReactNode }) {
     canAdmin ? ORG_NAV[0]! : SELF_SERVICE_NAV[4]!,
   ]
 
+  const handleSwitchOrg = (organizationId: string) => {
+    void switchOrganization(organizationId).then((result) => {
+      if (!result.ok) {
+        toast.error(result.error ?? 'Failed to switch organization')
+        return
+      }
+      toast.success('Switched organization')
+      window.location.reload()
+    })
+  }
+
   const sidebarProps = {
     pathname,
     userName: authUser.name,
     userRole: authUser.role,
+    activeOrgId: authUser.activeOrgId,
+    organizations,
+    onSwitchOrg: handleSwitchOrg,
     themeName: THEME_PRESETS[settings.themePresetId].id,
     canAdmin,
     onOpenTheme: () => setThemeStudioOpen(true),

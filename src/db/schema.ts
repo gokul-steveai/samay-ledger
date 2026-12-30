@@ -80,6 +80,26 @@ export const users = pgTable(
   ],
 )
 
+export const organizationMemberships = pgTable(
+  'organization_memberships',
+  {
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role').notNull().default('member'),
+    status: text('status').notNull().default('active'),
+    joinedAt: timestamp('joined_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.organizationId, table.userId] }),
+    index('idx_org_memberships_user_id').on(table.userId),
+  ],
+)
+
 export const organizationHolidays = pgTable(
   'organization_holidays',
   {
@@ -142,6 +162,9 @@ export const timeSessions = pgTable(
   'time_sessions',
   {
     id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -158,13 +181,23 @@ export const timeSessions = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('idx_time_sessions_user_date').on(table.userId, table.workDate)],
+  (table) => [
+    index('idx_time_sessions_user_date').on(table.userId, table.workDate),
+    index('idx_time_sessions_org_user_date').on(
+      table.organizationId,
+      table.userId,
+      table.workDate,
+    ),
+  ],
 )
 
 export const leaveEntries = pgTable(
   'leave_entries',
   {
     id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -187,12 +220,21 @@ export const leaveEntries = pgTable(
       table.startDate,
       table.endDate,
     ),
+    index('idx_leave_entries_org_user_range').on(
+      table.organizationId,
+      table.userId,
+      table.startDate,
+      table.endDate,
+    ),
   ],
 )
 
 export const leaveBalances = pgTable(
   'leave_balances',
   {
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -200,13 +242,18 @@ export const leaveBalances = pgTable(
     balanceDays: doublePrecision('balance_days').notNull().default(0),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [primaryKey({ columns: [table.userId, table.leaveType] })],
+  (table) => [
+    primaryKey({ columns: [table.organizationId, table.userId, table.leaveType] }),
+  ],
 )
 
 export const leaveAuditLogs = pgTable(
   'leave_audit_logs',
   {
     id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -224,6 +271,11 @@ export const leaveAuditLogs = pgTable(
   },
   (table) => [
     index('idx_leave_audit_user_created').on(table.userId, table.createdAt),
+    index('idx_leave_audit_org_user_created').on(
+      table.organizationId,
+      table.userId,
+      table.createdAt,
+    ),
   ],
 )
 
@@ -231,6 +283,9 @@ export const digestLogs = pgTable(
   'digest_logs',
   {
     id: text('id').primaryKey(),
+    organizationId: text('organization_id').references(() => organizations.id, {
+      onDelete: 'cascade',
+    }),
     userId: text('user_id').references(() => users.id, { onDelete: 'set null' }),
     period: text('period').notNull(),
     recipient: text('recipient').notNull(),

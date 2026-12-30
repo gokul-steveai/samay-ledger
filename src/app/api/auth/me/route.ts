@@ -6,6 +6,7 @@ import {
   findUserByEmail,
   findUserOrganizationId,
   listPublicUsers,
+  listUserOrganizations,
   updateUserRole,
 } from '@/adapters/auth/repository'
 import { RoleSchema } from '@/adapters/auth/session'
@@ -14,12 +15,14 @@ import { canChangeUserRole, hasPermission, isSuperAdminUser } from '@/core/confi
 export async function GET() {
   const user = await getSessionUser()
   if (!user) {
-    return NextResponse.json({ user: null, members: [] })
+    return NextResponse.json({ user: null, members: [], organizations: [] })
   }
-  const members = hasPermission(user.role, 'members:manage')
-    ? await listPublicUsers(await findUserOrganizationId(user.id))
-    : []
-  return NextResponse.json({ user, members })
+  const activeOrgId = user.activeOrgId ?? (await findUserOrganizationId(user.id))
+  const [members, organizations] = await Promise.all([
+    hasPermission(user.role, 'members:manage') ? listPublicUsers(activeOrgId) : Promise.resolve([]),
+    listUserOrganizations(user.id),
+  ])
+  return NextResponse.json({ user: { ...user, activeOrgId }, members, organizations })
 }
 
 const RoleUpdateSchema = z.object({

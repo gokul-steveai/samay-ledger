@@ -70,6 +70,7 @@ async function adjustUserBalanceTx(
   await tx
     .insert(schema.leaveBalances)
     .values({
+      organizationId: input.organizationId,
       userId: input.userId,
       leaveType: bucket,
       balanceDays: 0,
@@ -82,6 +83,7 @@ async function adjustUserBalanceTx(
     .from(schema.leaveBalances)
     .where(
       and(
+        eq(schema.leaveBalances.organizationId, input.organizationId),
         eq(schema.leaveBalances.userId, input.userId),
         eq(schema.leaveBalances.leaveType, bucket),
       ),
@@ -101,6 +103,7 @@ async function adjustUserBalanceTx(
     .set({ balanceDays: after, updatedAt: input.now })
     .where(
       and(
+        eq(schema.leaveBalances.organizationId, input.organizationId),
         eq(schema.leaveBalances.userId, input.userId),
         eq(schema.leaveBalances.leaveType, bucket),
       ),
@@ -109,6 +112,7 @@ async function adjustUserBalanceTx(
   const reason = input.reason || `Leave ${input.action} (${input.deltaDays}d ${bucket})`
   await tx.insert(schema.leaveAuditLogs).values({
     id: randomUUID(),
+    organizationId: input.organizationId,
     userId: input.userId,
     actorUserId: input.actorUserId,
     leaveType: bucket,
@@ -170,7 +174,7 @@ export async function GET() {
           .innerJoin(schema.users, eq(schema.users.id, schema.leaveEntries.userId))
           .where(
             and(
-              eq(schema.users.organizationId, organizationId),
+              eq(schema.leaveEntries.organizationId, organizationId),
               ne(schema.leaveEntries.type, 'holiday'),
             ),
           )
@@ -193,7 +197,7 @@ export async function GET() {
           })
           .from(schema.leaveBalances)
           .innerJoin(schema.users, eq(schema.users.id, schema.leaveBalances.userId))
-          .where(eq(schema.users.organizationId, organizationId)),
+          .where(eq(schema.leaveBalances.organizationId, organizationId)),
       ])
 
       const balanceMap = new Map<string, Record<string, number>>()

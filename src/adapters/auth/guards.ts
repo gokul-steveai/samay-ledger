@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 import {
@@ -18,9 +18,11 @@ export async function getSessionUser(): Promise<AuthUser | null> {
   if (!isDatabaseConfigured()) return parsed
 
   try {
-    const [row] = await getDb()
+    const db = getDb()
+    const [row] = await db
       .select({
         id: schema.users.id,
+        organizationId: schema.users.organizationId,
         name: schema.users.name,
         email: schema.users.email,
         role: schema.users.role,
@@ -33,11 +35,38 @@ export async function getSessionUser(): Promise<AuthUser | null> {
 
     if (!row || !row.emailVerifiedAt) return null
 
+    const preferredOrgId = parsed.activeOrgId ?? row.organizationId
+    let activeOrgId = row.organizationId ?? undefined
+    let activeRole = row.role as Role
+
+    if (preferredOrgId) {
+      const [membership] = await db
+        .select({
+          organizationId: schema.organizationMemberships.organizationId,
+          role: schema.organizationMemberships.role,
+        })
+        .from(schema.organizationMemberships)
+        .where(
+          and(
+            eq(schema.organizationMemberships.userId, row.id),
+            eq(schema.organizationMemberships.organizationId, preferredOrgId),
+            eq(schema.organizationMemberships.status, 'active'),
+          ),
+        )
+        .limit(1)
+
+      if (membership) {
+        activeOrgId = membership.organizationId
+        activeRole = membership.role as Role
+      }
+    }
+
     return {
       id: row.id,
       name: row.name,
       email: row.email,
-      role: row.role as Role,
+      role: activeRole,
+      ...(activeOrgId ? { activeOrgId } : {}),
       createdAt: row.createdAt.getTime(),
     }
   } catch (err) {

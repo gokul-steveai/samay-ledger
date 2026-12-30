@@ -126,10 +126,24 @@ export async function POST(request: Request) {
         .limit(1)
 
       if (existingUser) {
-        return NextResponse.json(
-          { error: 'A user with this email already exists.' },
-          { status: 409 },
-        )
+        const [existingMembership] = await db
+          .select({ organizationId: schema.organizationMemberships.organizationId })
+          .from(schema.organizationMemberships)
+          .where(
+            and(
+              eq(schema.organizationMemberships.organizationId, org.id),
+              eq(schema.organizationMemberships.userId, existingUser.id),
+              eq(schema.organizationMemberships.status, 'active'),
+            ),
+          )
+          .limit(1)
+
+        if (existingMembership) {
+          return NextResponse.json(
+            { error: 'This user is already a member of this organization.' },
+            { status: 409 },
+          )
+        }
       }
 
       const { rawToken, tokenHash, expiresAt } = createInvitationToken()

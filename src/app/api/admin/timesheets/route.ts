@@ -39,7 +39,7 @@ export async function GET(request: Request) {
       const to = url.searchParams.get('to')?.trim() || null
 
       const db = getDb()
-      const conditions = [eq(schema.users.organizationId, orgId)]
+      const conditions = [eq(schema.timeSessions.organizationId, orgId)]
       if (userId) conditions.push(eq(schema.timeSessions.userId, userId))
       if (from && DATE_RE.test(from)) conditions.push(gte(schema.timeSessions.workDate, from))
       if (to && DATE_RE.test(to)) conditions.push(lte(schema.timeSessions.workDate, to))
@@ -116,6 +116,7 @@ export async function POST(request: Request) {
         .insert(schema.timeSessions)
         .values({
           id: randomUUID(),
+          organizationId: context.organizationId,
           userId: parsed.data.userId,
           workDate: parsed.data.workDate,
           startAt,
@@ -174,7 +175,7 @@ export async function PATCH(request: Request) {
         .where(
           and(
             eq(schema.timeSessions.id, parsed.data.id),
-            eq(schema.users.organizationId, context.organizationId),
+            eq(schema.timeSessions.organizationId, context.organizationId),
           ),
         )
         .limit(1)
@@ -236,7 +237,7 @@ export async function DELETE(request: Request) {
         .where(
           and(
             eq(schema.timeSessions.id, id),
-            eq(schema.users.organizationId, context.organizationId),
+            eq(schema.timeSessions.organizationId, context.organizationId),
           ),
         )
         .limit(1)

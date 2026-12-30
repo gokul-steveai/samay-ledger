@@ -2,10 +2,12 @@
 
 import Link from 'next/link'
 import { Building2, LogOut, Palette } from 'lucide-react'
+import { FIELD_STYLE } from '@/components/ui/fieldStyles'
 import { UserAvatar } from '@/components/ui/UserAvatar'
 import { BRAND } from '@/core/config/brand'
 import { ROUTES } from '@/core/config/constants'
 import { ROLE_LABELS, type Role } from '@/core/config/rbac'
+import type { ClientOrganization } from '@/stores/useAuthStore'
 import {
   isRouteActive,
   ORG_NAV,
@@ -17,6 +19,9 @@ interface SidebarProps {
   pathname: string
   userName: string
   userRole: Role
+  activeOrgId?: string
+  organizations: ClientOrganization[]
+  onSwitchOrg: (organizationId: string) => void
   themeName: string
   canAdmin: boolean
   onOpenTheme: () => void
@@ -71,6 +76,9 @@ export function Sidebar({
   pathname,
   userName,
   userRole,
+  activeOrgId,
+  organizations,
+  onSwitchOrg,
   themeName,
   canAdmin,
   onOpenTheme,
@@ -100,10 +108,28 @@ export function Sidebar({
               {BRAND.name}
             </p>
             <p className="truncate text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-              HRMS Workspace
+              {organizations.find((org) => org.id === activeOrgId)?.name ?? 'HRMS Workspace'}
             </p>
           </div>
         </Link>
+
+        {organizations.length > 1 && (
+          <div className="px-1">
+            <select
+              value={activeOrgId ?? organizations[0]?.id ?? ''}
+              onChange={(event) => onSwitchOrg(event.target.value)}
+              className="w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none"
+              style={FIELD_STYLE}
+              aria-label="Switch organization"
+            >
+              {organizations.map((org) => (
+                <option key={org.id} value={org.id}>
+                  {org.name} ({ROLE_LABELS[org.role]})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <nav className="space-y-5" aria-label="Primary navigation">
           <div className="space-y-1">

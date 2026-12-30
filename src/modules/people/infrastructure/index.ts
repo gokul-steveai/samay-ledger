@@ -99,6 +99,90 @@ export async function createTenantDepartment(input: {
   }
 }
 
+export async function updateDepartment(input: {
+  id: string
+  name: string
+  code: string
+  leadUserId: string | null
+  actorUserId: string
+}): Promise<DepartmentRecord | null> {
+  const organizationId = getTenantId()
+  const now = new Date()
+
+  return withTenantTransaction(async (tx) => {
+    if (input.leadUserId) {
+      const [leadUser] = await tx
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(
+          and(
+            eq(schema.users.id, input.leadUserId),
+            eq(schema.users.organizationId, organizationId),
+          ),
+        )
+        .limit(1)
+      if (!leadUser) return null
+    }
+
+    const [updated] = await tx
+      .update(schema.departments)
+      .set({
+        name: input.name,
+        code: input.code,
+        leadUserId: input.leadUserId,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(schema.departments.id, input.id),
+          eq(schema.departments.organizationId, organizationId),
+        ),
+      )
+      .returning()
+
+    if (!updated) return null
+
+    const members = await tx
+      .select({ userId: schema.employeeProfiles.userId })
+      .from(schema.employeeProfiles)
+      .where(
+        and(
+          eq(schema.employeeProfiles.organizationId, organizationId),
+          eq(schema.employeeProfiles.departmentId, updated.id),
+        ),
+      )
+
+    await writeAuditLog(
+      {
+        organizationId,
+        category: 'organization',
+        action: 'department.updated',
+        actorUserId: input.actorUserId,
+        entityType: 'department',
+        entityId: updated.id,
+        summary: `Updated department ${updated.name}`,
+        metadata: {
+          name: updated.name,
+          code: updated.code,
+          leadUserId: updated.leadUserId,
+        },
+        createdAt: now,
+      },
+      tx,
+    )
+
+    return {
+      id: updated.id,
+      organizationId: updated.organizationId,
+      name: updated.name,
+      code: updated.code,
+      leadUserId: updated.leadUserId,
+      memberCount: members.length,
+      createdAt: updated.createdAt.getTime(),
+    }
+  })
+}
+
 export async function deleteTenantDepartment(
   departmentId: string,
   actorUserId: string,

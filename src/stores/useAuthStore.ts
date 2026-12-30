@@ -8,7 +8,16 @@ export interface ClientUser {
   name: string
   email: string
   role: Role
+  activeOrgId?: string
   createdAt: number
+}
+
+export interface ClientOrganization {
+  id: string
+  name: string
+  slug: string
+  role: Role
+  status: string
 }
 
 interface LoginResult {
@@ -29,7 +38,9 @@ interface AuthState {
   hydrated: boolean
   user: ClientUser | null
   members: ClientUser[]
+  organizations: ClientOrganization[]
   hydrate: () => Promise<void>
+  switchOrganization: (organizationId: string) => Promise<{ ok: boolean; error?: string }>
   login: (email: string, password: string) => Promise<LoginResult>
   signup: (input: {
     name: string
@@ -52,27 +63,53 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   hydrated: false,
   user: null,
   members: [],
+  organizations: [],
 
   async hydrate() {
     if (typeof window === 'undefined') return
     try {
       const res = await fetch('/api/auth/me', { cache: 'no-store' })
       if (!res.ok) {
-        set({ hydrated: true, user: null, members: [] })
+        set({ hydrated: true, user: null, members: [], organizations: [] })
         return
       }
       const data = (await res.json()) as {
         user: ClientUser | null
         members?: ClientUser[]
+        organizations?: ClientOrganization[]
       }
       set({
         hydrated: true,
         user: data.user,
         members: data.members ?? [],
+        organizations: data.organizations ?? [],
       })
     } catch {
-      set({ hydrated: true, user: null, members: [] })
+      set({ hydrated: true, user: null, members: [], organizations: [] })
     }
+  },
+
+  async switchOrganization(organizationId) {
+    const res = await fetch('/api/auth/switch-org', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ organizationId }),
+    })
+    const data = (await res.json()) as {
+      ok?: boolean
+      user?: ClientUser
+      organizations?: ClientOrganization[]
+      error?: string
+    }
+    if (!res.ok || !data.ok || !data.user) {
+      return { ok: false, error: data.error ?? 'Failed to switch organization' }
+    }
+    set({
+      user: data.user,
+      organizations: data.organizations ?? get().organizations,
+    })
+    await get().hydrate()
+    return { ok: true }
   },
 
   async login(email, password) {
@@ -142,7 +179,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   async logout() {
     await fetch('/api/auth/logout', { method: 'POST' })
-    set({ user: null, members: [] })
+    set({ user: null, members: [], organizations: [] })
   },
 
   async changeMemberRole(email, role) {
