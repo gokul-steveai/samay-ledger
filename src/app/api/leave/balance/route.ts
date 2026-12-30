@@ -82,7 +82,7 @@ export async function POST(request: Request) {
     )
   }
 
-  const auth = await requirePermission('leave:write')
+  const auth = await requirePermission('members:manage')
   if ('error' in auth) return auth.error
 
   try {

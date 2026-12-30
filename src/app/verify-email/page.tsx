@@ -57,8 +57,8 @@ function VerifyEmailContent() {
     }
   }, [hydrateAuth, token])
 
-  const handleResend = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const handleResend = async (event: React.SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault()
     if (!email.trim()) return
     setResending(true)
     const res = await resendVerification(email)

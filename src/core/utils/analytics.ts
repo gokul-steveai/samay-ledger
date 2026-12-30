@@ -40,6 +40,7 @@ export function computeUserAnalytics(
   settings: Pick<SettingsProfile, 'weekdayTargets' | 'targetOverrides'>,
   todayKey: DateKey,
   nowMs: number,
+  holidayDates?: ReadonlySet<DateKey>,
 ): UserAnalytics {
   const start30 = addDays(todayKey, -29)
   const sessions30 = sessions.filter(
@@ -66,7 +67,7 @@ export function computeUserAnalytics(
 
   for (let i = 0; i < 30; i++) {
     const key = addDays(start30, i)
-    const day = computeDaySummary(key, sessions, leaves, settings, todayKey, nowMs)
+    const day = computeDaySummary(key, sessions, leaves, settings, todayKey, nowMs, holidayDates)
     totalTarget30d += day.effectiveTargetMinutes
     if (day.effectiveTargetMinutes > 0) {
       workDays30 += 1
@@ -80,7 +81,7 @@ export function computeUserAnalytics(
   let currentStreakDays = 0
   for (let i = 0; i < 60; i++) {
     const key = addDays(todayKey, -i)
-    const day = computeDaySummary(key, sessions, leaves, settings, todayKey, nowMs)
+    const day = computeDaySummary(key, sessions, leaves, settings, todayKey, nowMs, holidayDates)
     if (day.effectiveTargetMinutes === 0 && day.loggedMinutes === 0) {
       continue
     }
@@ -96,7 +97,7 @@ export function computeUserAnalytics(
   const last14Days: DailyMetricPoint[] = []
   for (let i = 13; i >= 0; i--) {
     const key = addDays(todayKey, -i)
-    const day = computeDaySummary(key, sessions, leaves, settings, todayKey, nowMs)
+    const day = computeDaySummary(key, sessions, leaves, settings, todayKey, nowMs, holidayDates)
     const billableMinutes = sessions
       .filter((s) => s.dateKey === key && s.billable)
       .reduce((sum, s) => sum + getSessionDurationMinutes(s, nowMs), 0)

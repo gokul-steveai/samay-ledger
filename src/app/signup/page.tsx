@@ -21,7 +21,7 @@ export default function SignupPage() {
     previewUrl?: string
   } | null>(null)
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     setSubmitting(true)
     const res = await signup({ name, email, password, role: 'member' })

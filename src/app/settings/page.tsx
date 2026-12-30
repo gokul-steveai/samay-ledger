@@ -86,17 +86,18 @@ export default function SettingsPage() {
       <div className="chrono-card">
         <h2 className="text-sm font-semibold mb-3">Weekday Targets</h2>
         <div className="flex flex-wrap gap-2 mb-4">
-          {SCHEDULE_PRESETS.map((p) => (
+          {SCHEDULE_PRESETS.map((preset) => (
             <button
-              key={p.id}
+              key={preset.id}
               type="button"
+              disabled={!canManageSettings}
               onClick={() => {
-                void updateSettings({ weekdayTargets: p.targets, onboarded: true })
-                toast.success(`Applied ${p.name}`)
+                void updateSettings({ weekdayTargets: preset.targets, onboarded: true })
+                toast.success(`Applied ${preset.name}`)
               }}
-              className="chrono-btn-ghost px-3 py-1.5 text-xs cursor-pointer"
+              className="chrono-btn-ghost px-3 py-1.5 text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              {p.name}
+              {preset.name}
             </button>
           ))}
         </div>

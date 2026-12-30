@@ -1,73 +1,57 @@
-import { and, eq } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { writeAuditLog } from '@/adapters/audit/logger'
-import { requirePermission } from '@/adapters/auth/guards'
-import { repoGetUserOrganizationId } from '@/adapters/auth/repository'
+import {
+  deleteTenantUser,
+  findTenantUserById,
+} from '@/adapters/repositories/tenantRepository'
 import { ROOT_ADMIN_EMAIL } from '@/core/config/rbac'
-import { getDb, schema } from '@/db'
-import { isDatabaseConfigured } from '@/lib/db'
+import { withTenantRoute } from '@/lib/tenantContext'
 
 export async function DELETE(request: Request) {
-  if (!isDatabaseConfigured()) {
-    return NextResponse.json(
-      { error: 'PostgreSQL is not configured (set DATABASE_URL).' },
-      { status: 503 },
-    )
-  }
+  return withTenantRoute('members:manage', async (context) => {
+    const targetId = new URL(request.url).searchParams.get('id')?.trim()
+    if (!targetId) {
+      return NextResponse.json({ error: 'User id is required.' }, { status: 400 })
+    }
 
-  const auth = await requirePermission('members:manage')
-  if ('error' in auth) return auth.error
+    if (targetId === context.userId) {
+      return NextResponse.json(
+        { error: 'You cannot remove your own account.' },
+        { status: 400 },
+      )
+    }
 
-  const targetId = new URL(request.url).searchParams.get('id')?.trim()
-  if (!targetId) {
-    return NextResponse.json({ error: 'User id is required.' }, { status: 400 })
-  }
+    try {
+      const target = await findTenantUserById(targetId)
+      if (!target) {
+        return NextResponse.json(
+          { error: 'User not found in organization.' },
+          { status: 404 },
+        )
+      }
 
-  if (targetId === auth.user.id) {
-    return NextResponse.json(
-      { error: 'You cannot remove your own account.' },
-      { status: 400 },
-    )
-  }
+      if (target.isRootAdmin || target.email.toLowerCase() === ROOT_ADMIN_EMAIL) {
+        return NextResponse.json(
+          { error: 'Root admin cannot be removed.' },
+          { status: 403 },
+        )
+      }
 
-  const orgId = await repoGetUserOrganizationId(auth.user.id)
-  const db = getDb()
-  const [target] = await db
-    .select({
-      id: schema.users.id,
-      email: schema.users.email,
-      isRootAdmin: schema.users.isRootAdmin,
-    })
-    .from(schema.users)
-    .where(
-      and(
-        eq(schema.users.id, targetId),
-        eq(schema.users.organizationId, orgId),
-      ),
-    )
-    .limit(1)
-
-  if (!target) {
-    return NextResponse.json({ error: 'User not found in organization.' }, { status: 404 })
-  }
-
-  if (target.isRootAdmin || target.email.toLowerCase() === ROOT_ADMIN_EMAIL) {
-    return NextResponse.json(
-      { error: 'Root admin cannot be removed.' },
-      { status: 403 },
-    )
-  }
-
-  await db.delete(schema.users).where(eq(schema.users.id, target.id))
-  await writeAuditLog({
-    organizationId: orgId,
-    category: 'user',
-    action: 'user.removed',
-    actorUserId: auth.user.id,
-    entityType: 'user',
-    entityId: target.id,
-    summary: `Removed user ${target.email} from organization`,
-    metadata: { email: target.email },
+      await deleteTenantUser(target.id)
+      await writeAuditLog({
+        organizationId: context.organizationId,
+        category: 'user',
+        action: 'user.removed',
+        actorUserId: context.userId,
+        entityType: 'user',
+        entityId: target.id,
+        summary: `Removed user ${target.email} from organization`,
+        metadata: { email: target.email },
+      })
+      return NextResponse.json({ ok: true })
+    } catch (err) {
+      console.error('[admin/users] delete failed:', err)
+      return NextResponse.json({ error: 'Unable to remove user.' }, { status: 500 })
+    }
   })
-  return NextResponse.json({ ok: true })
 }

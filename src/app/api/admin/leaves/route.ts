@@ -1,13 +1,12 @@
-import { and, asc, desc, eq } from 'drizzle-orm'
+import { randomUUID } from 'node:crypto'
+import { and, asc, desc, eq, inArray, ne } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { writeAuditLog } from '@/adapters/audit/logger'
-import { requirePermission } from '@/adapters/auth/guards'
-import { repoGetUserOrganizationId } from '@/adapters/auth/repository'
 import { LeaveTypeSchema } from '@/core/schemas/domain'
 import { countLeaveDays, resolveBalanceBucket } from '@/core/utils/leaveBalance'
 import { getDb, schema } from '@/db'
-import { isDatabaseConfigured } from '@/lib/db'
+import { withTenantRoute, withTenantTransaction } from '@/lib/tenantContext'
 
 const ReviewLeaveSchema = z.object({
   action: z.literal('review'),
@@ -20,13 +19,23 @@ const AdjustBalanceSchema = z.object({
   action: z.literal('adjust_balance'),
   userId: z.string().min(1),
   leaveType: LeaveTypeSchema,
-  deltaDays: z.number().finite().refine((v) => v !== 0, 'Delta must be non-zero'),
+  deltaDays: z.number().finite().refine((value) => value !== 0, 'Delta must be non-zero'),
+  reason: z.string().max(300).default(''),
+})
+
+const BulkAdjustBalanceSchema = z.object({
+  action: z.literal('bulk_adjust_balance'),
+  applyToAll: z.boolean().default(false),
+  userIds: z.array(z.string().min(1)).max(500).default([]),
+  leaveType: z.enum(['pto', 'sick']),
+  deltaDays: z.number().finite().refine((value) => value !== 0, 'Delta must be non-zero'),
   reason: z.string().max(300).default(''),
 })
 
 const PatchSchema = z.discriminatedUnion('action', [
   ReviewLeaveSchema,
   AdjustBalanceSchema,
+  BulkAdjustBalanceSchema,
 ])
 
 async function adjustUserBalanceTx(
@@ -88,6 +97,21 @@ async function adjustUserBalanceTx(
       ),
     )
 
+  const reason = input.reason || `Leave ${input.action} (${input.deltaDays}d ${bucket})`
+  await tx.insert(schema.leaveAuditLogs).values({
+    id: randomUUID(),
+    userId: input.userId,
+    actorUserId: input.actorUserId,
+    leaveType: bucket,
+    action: input.action,
+    deltaDays: input.deltaDays,
+    balanceBefore: before,
+    balanceAfter: after,
+    leaveEntryId: input.leaveEntryId,
+    reason,
+    createdAt: input.now,
+  })
+
   await writeAuditLog(
     {
       organizationId: input.organizationId,
@@ -97,7 +121,7 @@ async function adjustUserBalanceTx(
       targetUserId: input.userId,
       entityType: 'leave_entry',
       entityId: input.leaveEntryId,
-      summary: input.reason || `Leave ${input.action} (${input.deltaDays}d ${bucket})`,
+      summary: reason,
       metadata: {
         leaveType: bucket,
         deltaDays: input.deltaDays,
@@ -113,120 +137,276 @@ async function adjustUserBalanceTx(
 }
 
 export async function GET() {
-  if (!isDatabaseConfigured()) {
-    return NextResponse.json(
-      { error: 'PostgreSQL is not configured (set DATABASE_URL).' },
-      { status: 503 },
-    )
-  }
+  return withTenantRoute('members:manage', async (context) => {
+    try {
+      const organizationId = context.organizationId
+      const db = getDb()
 
-  const auth = await requirePermission('members:manage')
-  if ('error' in auth) return auth.error
+      const [leaveRows, userRows, balanceRows] = await Promise.all([
+        db
+          .select({
+            id: schema.leaveEntries.id,
+            userId: schema.leaveEntries.userId,
+            employeeName: schema.users.name,
+            employeeEmail: schema.users.email,
+            startDate: schema.leaveEntries.startDate,
+            endDate: schema.leaveEntries.endDate,
+            type: schema.leaveEntries.type,
+            hoursCredited: schema.leaveEntries.hoursCredited,
+            status: schema.leaveEntries.status,
+            note: schema.leaveEntries.note,
+            reviewedAt: schema.leaveEntries.reviewedAt,
+          })
+          .from(schema.leaveEntries)
+          .innerJoin(schema.users, eq(schema.users.id, schema.leaveEntries.userId))
+          .where(
+            and(
+              eq(schema.users.organizationId, organizationId),
+              ne(schema.leaveEntries.type, 'holiday'),
+            ),
+          )
+          .orderBy(desc(schema.leaveEntries.startDate))
+          .limit(200),
+        db
+          .select({
+            id: schema.users.id,
+            name: schema.users.name,
+            email: schema.users.email,
+          })
+          .from(schema.users)
+          .where(eq(schema.users.organizationId, organizationId))
+          .orderBy(asc(schema.users.name)),
+        db
+          .select({
+            userId: schema.leaveBalances.userId,
+            leaveType: schema.leaveBalances.leaveType,
+            balanceDays: schema.leaveBalances.balanceDays,
+          })
+          .from(schema.leaveBalances)
+          .innerJoin(schema.users, eq(schema.users.id, schema.leaveBalances.userId))
+          .where(eq(schema.users.organizationId, organizationId)),
+      ])
 
-  try {
-    const organizationId = await repoGetUserOrganizationId(auth.user.id)
-    const db = getDb()
+      const balanceMap = new Map<string, Record<string, number>>()
+      for (const balance of balanceRows) {
+        const current = balanceMap.get(balance.userId) ?? {}
+        current[balance.leaveType] = Number(balance.balanceDays)
+        balanceMap.set(balance.userId, current)
+      }
 
-    const [leaveRows, userRows, balanceRows] = await Promise.all([
-      db
-        .select({
-          id: schema.leaveEntries.id,
-          userId: schema.leaveEntries.userId,
-          employeeName: schema.users.name,
-          employeeEmail: schema.users.email,
-          startDate: schema.leaveEntries.startDate,
-          endDate: schema.leaveEntries.endDate,
-          type: schema.leaveEntries.type,
-          hoursCredited: schema.leaveEntries.hoursCredited,
-          status: schema.leaveEntries.status,
-          note: schema.leaveEntries.note,
-          reviewedAt: schema.leaveEntries.reviewedAt,
-        })
-        .from(schema.leaveEntries)
-        .innerJoin(schema.users, eq(schema.users.id, schema.leaveEntries.userId))
-        .where(eq(schema.users.organizationId, organizationId))
-        .orderBy(desc(schema.leaveEntries.startDate))
-        .limit(200),
-      db
-        .select({
-          id: schema.users.id,
-          name: schema.users.name,
-          email: schema.users.email,
-        })
-        .from(schema.users)
-        .where(eq(schema.users.organizationId, organizationId))
-        .orderBy(asc(schema.users.name)),
-      db
-        .select({
-          userId: schema.leaveBalances.userId,
-          leaveType: schema.leaveBalances.leaveType,
-          balanceDays: schema.leaveBalances.balanceDays,
-        })
-        .from(schema.leaveBalances)
-        .innerJoin(schema.users, eq(schema.users.id, schema.leaveBalances.userId))
-        .where(eq(schema.users.organizationId, organizationId)),
-    ])
-
-    const balanceMap = new Map<string, Record<string, number>>()
-    for (const balance of balanceRows) {
-      const current = balanceMap.get(balance.userId) ?? {}
-      current[balance.leaveType] = Number(balance.balanceDays)
-      balanceMap.set(balance.userId, current)
+      return NextResponse.json({
+        leaves: leaveRows.map((row) => ({
+          id: row.id,
+          userId: row.userId,
+          employeeName: row.employeeName,
+          employeeEmail: row.employeeEmail,
+          startDate: row.startDate,
+          endDate: row.endDate,
+          type: row.type,
+          hoursCredited: Number(row.hoursCredited),
+          status: row.status,
+          note: row.note,
+          reviewedAt: row.reviewedAt ? row.reviewedAt.getTime() : null,
+        })),
+        employees: userRows.map((employee) => ({
+          userId: employee.id,
+          name: employee.name,
+          email: employee.email,
+          balances: balanceMap.get(employee.id) ?? {},
+        })),
+      })
+    } catch (error) {
+      console.error('[admin/leaves] load failed:', error)
+      return NextResponse.json({ error: 'Unable to load organization leaves.' }, { status: 500 })
     }
-
-    return NextResponse.json({
-      leaves: leaveRows.map((row) => ({
-        id: row.id,
-        userId: row.userId,
-        employeeName: row.employeeName,
-        employeeEmail: row.employeeEmail,
-        startDate: row.startDate,
-        endDate: row.endDate,
-        type: row.type,
-        hoursCredited: Number(row.hoursCredited),
-        status: row.status,
-        note: row.note,
-        reviewedAt: row.reviewedAt ? row.reviewedAt.getTime() : null,
-      })),
-      employees: userRows.map((employee) => ({
-        userId: employee.id,
-        name: employee.name,
-        email: employee.email,
-        balances: balanceMap.get(employee.id) ?? {},
-      })),
-    })
-  } catch (err) {
-    console.error('[admin/leaves] load failed:', err)
-    return NextResponse.json({ error: 'Unable to load organization leaves.' }, { status: 500 })
-  }
+  })
 }
 
 export async function PATCH(request: Request) {
-  if (!isDatabaseConfigured()) {
-    return NextResponse.json(
-      { error: 'PostgreSQL is not configured (set DATABASE_URL).' },
-      { status: 503 },
-    )
-  }
+  return withTenantRoute('members:manage', async (context) => {
+    try {
+      const raw: unknown = await request.json()
+      const parsed = PatchSchema.safeParse(raw)
+      if (!parsed.success) {
+        return NextResponse.json(
+          { error: 'Invalid leave management payload', issues: parsed.error.issues },
+          { status: 400 },
+        )
+      }
 
-  const auth = await requirePermission('members:manage')
-  if ('error' in auth) return auth.error
+      const organizationId = context.organizationId
+      const now = new Date()
 
-  try {
-    const raw: unknown = await request.json()
-    const parsed = PatchSchema.safeParse(raw)
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: 'Invalid leave management payload', issues: parsed.error.issues },
-        { status: 400 },
-      )
+      const outcome = await withTenantTransaction(async (tx) => {
+        if (parsed.data.action === 'review') {
+          const [entry] = await tx
+            .select({
+              id: schema.leaveEntries.id,
+              userId: schema.leaveEntries.userId,
+              startDate: schema.leaveEntries.startDate,
+              endDate: schema.leaveEntries.endDate,
+              type: schema.leaveEntries.type,
+              status: schema.leaveEntries.status,
+            })
+            .from(schema.leaveEntries)
+            .innerJoin(schema.users, eq(schema.users.id, schema.leaveEntries.userId))
+            .where(
+              and(
+                eq(schema.leaveEntries.id, parsed.data.leaveId),
+                eq(schema.users.organizationId, organizationId),
+              ),
+            )
+            .for('update')
+
+          if (!entry) return { status: 404 as const, body: { error: 'Leave entry not found.' } }
+          if (entry.status === parsed.data.status) {
+            return { status: 200 as const, body: { ok: true, status: entry.status } }
+          }
+
+          await tx
+            .update(schema.leaveEntries)
+            .set({
+              status: parsed.data.status,
+              reviewedByUserId: context.userId,
+              reviewedAt: now,
+              updatedAt: now,
+            })
+            .where(eq(schema.leaveEntries.id, entry.id))
+
+          const leaveType = entry.type as 'pto' | 'sick' | 'holiday' | 'half_day'
+          const days = countLeaveDays(entry.startDate, entry.endDate, leaveType)
+          if (leaveType !== 'holiday' && days > 0) {
+            const delta =
+              parsed.data.status === 'rejected'
+                ? days
+                : entry.status === 'rejected'
+                  ? -days
+                  : 0
+            if (delta !== 0) {
+              await adjustUserBalanceTx(tx, {
+                organizationId,
+                userId: entry.userId,
+                actorUserId: context.userId,
+                leaveType,
+                deltaDays: delta,
+                action: delta > 0 ? 'cancel' : 'apply',
+                leaveEntryId: entry.id,
+                reason: parsed.data.reason || `Admin marked leave as ${parsed.data.status}`,
+                allowNegativeCheck: false,
+                now,
+              })
+            }
+          }
+          return { status: 200 as const, body: { ok: true, status: parsed.data.status } }
+        }
+
+        if (parsed.data.action === 'bulk_adjust_balance') {
+          const targetUsers = parsed.data.applyToAll
+            ? await tx
+              .select({ id: schema.users.id })
+              .from(schema.users)
+              .where(eq(schema.users.organizationId, organizationId))
+            : parsed.data.userIds.length > 0
+              ? await tx
+                .select({ id: schema.users.id })
+                .from(schema.users)
+                .where(
+                  and(
+                    eq(schema.users.organizationId, organizationId),
+                    inArray(schema.users.id, parsed.data.userIds),
+                  ),
+                )
+              : []
+
+          if (targetUsers.length === 0) {
+            return {
+              status: 400 as const,
+              body: { error: 'Select at least one employee in this organization.' },
+            }
+          }
+
+          let updatedCount = 0
+          for (const employee of targetUsers) {
+            const result = await adjustUserBalanceTx(tx, {
+              organizationId,
+              userId: employee.id,
+              actorUserId: context.userId,
+              leaveType: parsed.data.leaveType,
+              deltaDays: parsed.data.deltaDays,
+              action: parsed.data.deltaDays >= 0 ? 'credit' : 'debit',
+              leaveEntryId: null,
+              reason: parsed.data.reason || 'Admin bulk leave adjustment',
+              allowNegativeCheck: true,
+              now,
+            })
+            if (!result.ok) {
+              return { status: 409 as const, body: { error: result.error } }
+            }
+            updatedCount += 1
+          }
+          return {
+            status: 200 as const,
+            body: { ok: true, updatedCount },
+          }
+        }
+
+        const [member] = await tx
+          .select({ id: schema.users.id })
+          .from(schema.users)
+          .where(
+            and(
+              eq(schema.users.id, parsed.data.userId),
+              eq(schema.users.organizationId, organizationId),
+            ),
+          )
+          .limit(1)
+
+        if (!member) {
+          return {
+            status: 404 as const,
+            body: { error: 'Employee not found in organization.' },
+          }
+        }
+
+        const result = await adjustUserBalanceTx(tx, {
+          organizationId,
+          userId: parsed.data.userId,
+          actorUserId: context.userId,
+          leaveType: parsed.data.leaveType,
+          deltaDays: parsed.data.deltaDays,
+          action: parsed.data.deltaDays >= 0 ? 'credit' : 'debit',
+          leaveEntryId: null,
+          reason: parsed.data.reason || 'Admin balance adjustment',
+          allowNegativeCheck: true,
+          now,
+        })
+        if (!result.ok) return { status: 409 as const, body: { error: result.error } }
+        return {
+          status: 200 as const,
+          body: { ok: true, balanceBefore: result.before, balanceAfter: result.after },
+        }
+      })
+
+      return NextResponse.json(outcome.body, { status: outcome.status })
+    } catch (error) {
+      console.error('[admin/leaves] patch failed:', error)
+      return NextResponse.json({ error: 'Unable to update leave record.' }, { status: 500 })
+    }
+  })
+}
+
+export async function DELETE(request: Request) {
+  return withTenantRoute('members:manage', async (context) => {
+    const leaveId = new URL(request.url).searchParams.get('id')?.trim()
+    if (!leaveId) {
+      return NextResponse.json({ error: 'Leave id is required.' }, { status: 400 })
     }
 
-    const organizationId = await repoGetUserOrganizationId(auth.user.id)
-    const now = new Date()
+    try {
+      const organizationId = context.organizationId
+      const now = new Date()
 
-    const outcome = await getDb().transaction(async (tx) => {
-      if (parsed.data.action === 'review') {
+      const found = await withTenantTransaction(async (tx) => {
         const [entry] = await tx
           .select({
             id: schema.leaveEntries.id,
@@ -240,167 +420,42 @@ export async function PATCH(request: Request) {
           .innerJoin(schema.users, eq(schema.users.id, schema.leaveEntries.userId))
           .where(
             and(
-              eq(schema.leaveEntries.id, parsed.data.leaveId),
+              eq(schema.leaveEntries.id, leaveId),
               eq(schema.users.organizationId, organizationId),
             ),
           )
           .for('update')
 
-        if (!entry) return { status: 404 as const, body: { error: 'Leave entry not found.' } }
-        if (entry.status === parsed.data.status) {
-          return { status: 200 as const, body: { ok: true, status: entry.status } }
-        }
+        if (!entry) return false
 
-        await tx
-          .update(schema.leaveEntries)
-          .set({
-            status: parsed.data.status,
-            reviewedByUserId: auth.user.id,
-            reviewedAt: now,
-            updatedAt: now,
-          })
-          .where(eq(schema.leaveEntries.id, entry.id))
+        await tx.delete(schema.leaveEntries).where(eq(schema.leaveEntries.id, entry.id))
 
         const leaveType = entry.type as 'pto' | 'sick' | 'holiday' | 'half_day'
         const days = countLeaveDays(entry.startDate, entry.endDate, leaveType)
-        if (leaveType !== 'holiday' && days > 0) {
-          const delta =
-            parsed.data.status === 'rejected'
-              ? days
-              : entry.status === 'rejected'
-                ? -days
-                : 0
-          if (delta !== 0) {
-            await adjustUserBalanceTx(tx, {
-              organizationId,
-              userId: entry.userId,
-              actorUserId: auth.user.id,
-              leaveType,
-              deltaDays: delta,
-              action: delta > 0 ? 'cancel' : 'apply',
-              leaveEntryId: entry.id,
-              reason: parsed.data.reason || `Admin marked leave as ${parsed.data.status}`,
-              allowNegativeCheck: false,
-              now,
-            })
-          }
+        if (leaveType !== 'holiday' && entry.status !== 'rejected' && days > 0) {
+          await adjustUserBalanceTx(tx, {
+            organizationId,
+            userId: entry.userId,
+            actorUserId: context.userId,
+            leaveType,
+            deltaDays: days,
+            action: 'cancel',
+            leaveEntryId: entry.id,
+            reason: 'Deleted by admin',
+            allowNegativeCheck: false,
+            now,
+          })
         }
-        return { status: 200 as const, body: { ok: true, status: parsed.data.status } }
-      }
-
-      const [member] = await tx
-        .select({ id: schema.users.id })
-        .from(schema.users)
-        .where(
-          and(
-            eq(schema.users.id, parsed.data.userId),
-            eq(schema.users.organizationId, organizationId),
-          ),
-        )
-        .limit(1)
-
-      if (!member) {
-        return {
-          status: 404 as const,
-          body: { error: 'Employee not found in organization.' },
-        }
-      }
-
-      const res = await adjustUserBalanceTx(tx, {
-        organizationId,
-        userId: parsed.data.userId,
-        actorUserId: auth.user.id,
-        leaveType: parsed.data.leaveType,
-        deltaDays: parsed.data.deltaDays,
-        action: parsed.data.deltaDays >= 0 ? 'credit' : 'debit',
-        leaveEntryId: null,
-        reason: parsed.data.reason || 'Admin balance adjustment',
-        allowNegativeCheck: true,
-        now,
+        return true
       })
-      if (!res.ok) return { status: 409 as const, body: { error: res.error } }
-      return {
-        status: 200 as const,
-        body: { ok: true, balanceBefore: res.before, balanceAfter: res.after },
+
+      if (!found) {
+        return NextResponse.json({ error: 'Leave entry not found.' }, { status: 404 })
       }
-    })
-
-    return NextResponse.json(outcome.body, { status: outcome.status })
-  } catch (err) {
-    console.error('[admin/leaves] patch failed:', err)
-    return NextResponse.json({ error: 'Unable to update leave record.' }, { status: 500 })
-  }
-}
-
-export async function DELETE(request: Request) {
-  if (!isDatabaseConfigured()) {
-    return NextResponse.json(
-      { error: 'PostgreSQL is not configured (set DATABASE_URL).' },
-      { status: 503 },
-    )
-  }
-
-  const auth = await requirePermission('members:manage')
-  if ('error' in auth) return auth.error
-
-  const leaveId = new URL(request.url).searchParams.get('id')?.trim()
-  if (!leaveId) {
-    return NextResponse.json({ error: 'Leave id is required.' }, { status: 400 })
-  }
-
-  try {
-    const organizationId = await repoGetUserOrganizationId(auth.user.id)
-    const now = new Date()
-
-    const found = await getDb().transaction(async (tx) => {
-      const [entry] = await tx
-        .select({
-          id: schema.leaveEntries.id,
-          userId: schema.leaveEntries.userId,
-          startDate: schema.leaveEntries.startDate,
-          endDate: schema.leaveEntries.endDate,
-          type: schema.leaveEntries.type,
-          status: schema.leaveEntries.status,
-        })
-        .from(schema.leaveEntries)
-        .innerJoin(schema.users, eq(schema.users.id, schema.leaveEntries.userId))
-        .where(
-          and(
-            eq(schema.leaveEntries.id, leaveId),
-            eq(schema.users.organizationId, organizationId),
-          ),
-        )
-        .for('update')
-
-      if (!entry) return false
-
-      await tx.delete(schema.leaveEntries).where(eq(schema.leaveEntries.id, entry.id))
-
-      const leaveType = entry.type as 'pto' | 'sick' | 'holiday' | 'half_day'
-      const days = countLeaveDays(entry.startDate, entry.endDate, leaveType)
-      if (leaveType !== 'holiday' && entry.status !== 'rejected' && days > 0) {
-        await adjustUserBalanceTx(tx, {
-          organizationId,
-          userId: entry.userId,
-          actorUserId: auth.user.id,
-          leaveType,
-          deltaDays: days,
-          action: 'cancel',
-          leaveEntryId: entry.id,
-          reason: 'Deleted by admin',
-          allowNegativeCheck: false,
-          now,
-        })
-      }
-      return true
-    })
-
-    if (!found) {
-      return NextResponse.json({ error: 'Leave entry not found.' }, { status: 404 })
+      return NextResponse.json({ ok: true })
+    } catch (error) {
+      console.error('[admin/leaves] delete failed:', error)
+      return NextResponse.json({ error: 'Unable to delete leave entry.' }, { status: 500 })
     }
-    return NextResponse.json({ ok: true })
-  } catch (err) {
-    console.error('[admin/leaves] delete failed:', err)
-    return NextResponse.json({ error: 'Unable to delete leave entry.' }, { status: 500 })
-  }
+  })
 }

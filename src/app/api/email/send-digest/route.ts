@@ -1,10 +1,8 @@
-import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import { requirePermission } from '@/adapters/auth/guards'
 import { renderDigestHtml } from '@/adapters/email/template'
 import { resolveEmailAdapter } from '@/adapters/email/registry'
-import { AUTH_COOKIE_NAME, verifySessionToken } from '@/adapters/auth/session'
-import { hasPermission } from '@/core/config/rbac'
 import { BRAND } from '@/core/config/brand'
 import { checkRateLimit, getClientKey } from '@/lib/rateLimit'
 
@@ -124,23 +122,9 @@ export async function POST(request: Request) {
       )
     }
 
-    // Require authentication AND digests:send permission for live sending
-    if (!parsed.data.previewOnly) {
-      const store = await cookies()
-      const user = verifySessionToken(store.get(AUTH_COOKIE_NAME)?.value)
-      if (!user) {
-        return NextResponse.json(
-          { error: 'Sign in required to send email reports.' },
-          { status: 401 },
-        )
-      }
-      if (!hasPermission(user.role, 'digests:send')) {
-        return NextResponse.json(
-          { error: `Role "${user.role}" cannot send email digests.` },
-          { status: 403 },
-        )
-      }
-    }
+    const requiredPermission = parsed.data.previewOnly ? 'digests:preview' : 'digests:send'
+    const auth = await requirePermission(requiredPermission)
+    if ('error' in auth) return auth.error
 
     const html = renderDigestHtml({
       brandName: BRAND.name,

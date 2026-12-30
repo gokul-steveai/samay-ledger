@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { RegularizationPanel } from '@/components/attendance/RegularizationPanel'
 import { DayDetailPanel } from '@/components/ledger/DayDetailPanel'
 import { MetricCard } from '@/components/ui/MetricCard'
 import {
@@ -21,6 +22,7 @@ export default function MonthlyPage() {
   const hydrated = useChronoStore((s) => s.hydrated)
   const sessions = useChronoStore((s) => s.sessions)
   const leaves = useChronoStore((s) => s.leaves)
+  const holidays = useChronoStore((s) => s.holidays)
   const settings = useChronoStore((s) => s.settings)
 
   const [year, setYear] = useState(() => new Date().getFullYear())
@@ -34,8 +36,9 @@ export default function MonthlyPage() {
   // Shift JS weekday (0=Sun..6=Sat) to Monday-first offset (0=Mon..6=Sun)
   const leadingBlanks = firstKey ? (getWeekdayIndex(firstKey) + 6) % 7 : 0
 
+  const holidayDates = new Set(holidays.map((holiday) => holiday.holidayDate))
   const summaries = keys.map((k) =>
-    computeDaySummary(k, sessions, leaves, settings, todayKey, nowMs),
+    computeDaySummary(k, sessions, leaves, settings, todayKey, nowMs, holidayDates),
   )
   const selectedDay = summaries.find((d) => d.dateKey === selectedKey) ?? null
   const totalLogged = summaries.reduce((s, d) => s + d.loggedMinutes, 0)
@@ -170,6 +173,8 @@ export default function MonthlyPage() {
           </p>
         )}
       </div>
+
+      <RegularizationPanel />
     </div>
   )
 }

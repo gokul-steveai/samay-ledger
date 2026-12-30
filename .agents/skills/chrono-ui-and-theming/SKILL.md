@@ -6,10 +6,10 @@ description: Use whenever creating or editing UI components, pages, forms, or st
 # Chrono Atelier UI & Theming Standards
 
 ## Design Identity
-- **Developer-first precision workstation** (Linear / Raycast / Warp rhythm) with frameless hairline dividers (`1px solid var(--border)`), crisp keyboard keycaps (`.dev-kbd`), and tabular monospace numerals (`.font-mono-tabular`).
+- **Modern HRMS workspace** using a labeled 232px desktop sidebar grouped into **My Workspace** (*Home*, *My Timesheet*, *Attendance*, *Leave*, *Directory*, *Reports*, *Settings*) and **Organization** (*Approvals*, *HR Admin*), frameless hairline dividers (`1px solid var(--border)`), crisp keyboard keycaps (`.dev-kbd`), and tabular monospace numerals (`.font-mono-tabular`).
 - Avoid nested boxy cards inside cards.
-- Public auth pages (`/login`, `/signup`, `/verify-email`, `/invite`) render centered without workspace sidebar, command bar, timer button, or IDE status footer.
-- The IDE status footer displays live PostgreSQL sync state (`connecting...`, `syncing...`, `synced`, `sync error`), never IndexedDB wording.
+- Public auth pages (`/login`, `/signup`, `/verify-email`, `/invite`) render centered without workspace sidebar, command bar, or Clock In/Out button.
+- The top bar displays live PostgreSQL sync state (`Connecting`, `Syncing`, `Live`, `Sync error`) and Clock In/Clock Out controls; never reference IndexedDB.
 
 ## Theme Token Rule (Zero Hardcoded Colors)
 Always style text, surfaces, borders, inputs, and buttons using semantic CSS variables:

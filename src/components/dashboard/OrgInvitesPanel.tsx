@@ -107,7 +107,7 @@ export function OrgInvitesPanel({ isSuperAdmin }: { isSuperAdmin: boolean }) {
     }
   }, [isSuperAdmin])
 
-  const handleCreateOrg = async (e: React.FormEvent) => {
+  const handleCreateOrg = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (!newOrgName.trim()) return
     setCreatingOrg(true)
@@ -135,7 +135,7 @@ export function OrgInvitesPanel({ isSuperAdmin }: { isSuperAdmin: boolean }) {
     }
   }
 
-  const handleSendInvite = async (e: React.FormEvent) => {
+  const handleSendInvite = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     setSendingInvite(true)
     setPreviewUrl(null)

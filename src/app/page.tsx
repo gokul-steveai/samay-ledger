@@ -22,6 +22,7 @@ export default function WeeklyDashboardPage() {
   const hydrated = useChronoStore((s) => s.hydrated)
   const sessions = useChronoStore((s) => s.sessions)
   const leaves = useChronoStore((s) => s.leaves)
+  const holidays = useChronoStore((s) => s.holidays)
   const settings = useChronoStore((s) => s.settings)
   const activeWeekStartKey = useChronoStore((s) => s.activeWeekStartKey)
   const selectedDateKey = useChronoStore((s) => s.selectedDateKey)
@@ -45,6 +46,7 @@ export default function WeeklyDashboardPage() {
   }, [liveSession])
 
   const todayKey = hydrated ? getTodayKey() : activeWeekStartKey
+  const holidayDates = new Set(holidays.map((holiday) => holiday.holidayDate))
   const summary = computeWeekSummary(
     activeWeekStartKey,
     sessions,
@@ -52,11 +54,12 @@ export default function WeeklyDashboardPage() {
     settings,
     todayKey,
     nowMs,
+    holidayDates,
   )
   const selectedDay =
     summary.days.find((d) => d.dateKey === selectedDateKey) ?? null
 
-  const handleQuickLog = async (e: React.FormEvent) => {
+  const handleQuickLog = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (!quickText.trim()) return
     setParsing(true)

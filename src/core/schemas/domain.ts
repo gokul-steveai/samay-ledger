@@ -107,7 +107,7 @@ export const LeaveBalancesSchema = z.object({
   pto: z.number().finite().min(0).default(15),
   sick: z.number().finite().min(0).default(10),
   holiday: z.number().finite().min(0).default(0),
-  half_day: z.number().finite().min(0).default(4),
+  half_day: z.number().finite().min(0).default(0),
 })
 
 export const LeaveAuditLogSchema = z.object({

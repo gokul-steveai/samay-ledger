@@ -181,7 +181,7 @@ export function OrgPoliciesPanel() {
     }
   }
 
-  const handleAddHoliday = async (event: React.FormEvent) => {
+  const handleAddHoliday = async (event: React.SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!holidayDate || !holidayName.trim()) return
     setAddingHoliday(true)

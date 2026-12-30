@@ -5,12 +5,14 @@ import { Palmtree, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { LeaveBalancePanel } from '@/components/leave/LeaveBalancePanel'
 import type { LeaveType } from '@/core/schemas/domain'
-import { getTodayKey } from '@/core/utils/date'
+import { getTargetMinutesForDay, getTodayKey } from '@/core/utils/date'
 import { useChronoStore } from '@/stores/useChronoStore'
 import { useAuthStore } from '@/stores/useAuthStore'
 
 export default function LeavePage() {
   const leaves = useChronoStore((s) => s.leaves)
+  const holidays = useChronoStore((s) => s.holidays)
+  const settings = useChronoStore((s) => s.settings)
   const addLeave = useChronoStore((s) => s.addLeave)
   const deleteLeave = useChronoStore((s) => s.deleteLeave)
   const canWrite = useAuthStore((s) => s.can('leave:write'))
@@ -22,7 +24,12 @@ export default function LeavePage() {
   const [hoursCredited, setHoursCredited] = useState('8')
   const [note, setNote] = useState('')
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const scheduledHours = Math.max(0, getTargetMinutesForDay(startDateKey, settings) / 60)
+  const halfDayHours = Math.round(((scheduledHours > 0 ? scheduledHours : 8) / 2) * 100) / 100
+  const effectiveHoursCredited =
+    type === 'half_day' ? halfDayHours : Math.max(0, Number(hoursCredited) || 8)
+
+  const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (endDateKey < startDateKey) {
       toast.error('End date must be on or after start date')
@@ -33,7 +40,7 @@ export default function LeavePage() {
         startDateKey,
         endDateKey,
         type,
-        hoursCredited: Math.max(0, Number(hoursCredited) || 8),
+        hoursCredited: effectiveHoursCredited,
         note,
       })
       setNote('')
@@ -81,7 +88,6 @@ export default function LeavePage() {
           >
             <option value="pto">PTO</option>
             <option value="sick">Sick</option>
-            <option value="holiday">Holiday</option>
             <option value="half_day">Half day</option>
           </select>
           <input
@@ -89,10 +95,12 @@ export default function LeavePage() {
             min={0}
             max={24}
             step={0.5}
-            value={hoursCredited}
+            disabled={type === 'half_day'}
+            value={type === 'half_day' ? String(halfDayHours) : hoursCredited}
             onChange={(e) => setHoursCredited(e.target.value)}
             placeholder="Hrs/day"
-            className="sm:col-span-2 rounded-xl border bg-transparent px-3 py-2 font-mono-tabular text-xs outline-none"
+            title={type === 'half_day' ? 'Half-day hours are calculated automatically from your organization schedule' : undefined}
+            className="sm:col-span-2 rounded-xl border bg-transparent px-3 py-2 font-mono-tabular text-xs outline-none disabled:opacity-60"
             style={{ borderColor: 'var(--border)' }}
           />
           <button
@@ -114,6 +122,35 @@ export default function LeavePage() {
       </div>
 
       <div className="chrono-card">
+        <h2 className="text-sm font-semibold mb-1">Organization Public Holidays</h2>
+        <p className="text-xs mb-3" style={{ color: 'var(--ink-muted)' }}>
+          Org-wide days off. Only an Admin can add or remove these from the Admin panel.
+        </p>
+        {holidays.length === 0 ? (
+          <p className="py-4 text-center text-xs" style={{ color: 'var(--ink-muted)' }}>
+            No organization holidays configured.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {holidays.map((holiday) => (
+              <div
+                key={holiday.id}
+                className="flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs"
+                style={{ borderColor: 'var(--border)', background: 'var(--canvas)' }}
+              >
+                <span className="font-medium" style={{ color: 'var(--ink)' }}>
+                  {holiday.name}
+                </span>
+                <span className="font-mono-tabular" style={{ color: 'var(--ink-muted)' }}>
+                  {holiday.holidayDate}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="chrono-card">
         <h2 className="text-sm font-semibold mb-3">Scheduled Entries</h2>
         {leaves.length === 0 ? (
           <p className="py-6 text-center text-xs" style={{ color: 'var(--ink-muted)' }}>
@@ -121,36 +158,46 @@ export default function LeavePage() {
           </p>
         ) : (
           <div className="space-y-2">
-            {leaves.map((l) => (
-              <div
-                key={l.id}
-                className="flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5"
-                style={{ borderColor: 'var(--border)', background: 'var(--canvas)' }}
-              >
-                <div>
-                  <p className="text-xs sm:text-sm font-medium capitalize">
-                    {l.type.replace('_', ' ')} ·{' '}
-                    <span className="font-mono-tabular">{l.startDateKey}</span>
-                    {l.endDateKey !== l.startDateKey && (
-                      <span className="font-mono-tabular"> → {l.endDateKey}</span>
-                    )}
-                  </p>
-                  <p className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                    {l.hoursCredited}h/day credited {l.note ? `· ${l.note}` : ''}
-                  </p>
+            {leaves.map((entry) => {
+              const canRemove = canWrite && entry.type !== 'holiday'
+              return (
+                <div
+                  key={entry.id}
+                  className="flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5"
+                  style={{ borderColor: 'var(--border)', background: 'var(--canvas)' }}
+                >
+                  <div>
+                    <p className="text-xs sm:text-sm font-medium capitalize">
+                      {entry.type.replace('_', ' ')} ·{' '}
+                      <span className="font-mono-tabular">{entry.startDateKey}</span>
+                      {entry.endDateKey !== entry.startDateKey && (
+                        <span className="font-mono-tabular"> → {entry.endDateKey}</span>
+                      )}
+                    </p>
+                    <p className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                      {entry.hoursCredited}h/day credited {entry.note ? `· ${entry.note}` : ''}
+                    </p>
+                  </div>
+                  {canRemove ? (
+                    <button
+                      type="button"
+                      onClick={() => void deleteLeave(entry.id)}
+                      className="p-1.5 opacity-60 hover:opacity-100 cursor-pointer"
+                      aria-label="Delete leave"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  ) : entry.type === 'holiday' ? (
+                    <span
+                      className="font-mono-tabular text-[10px] uppercase"
+                      style={{ color: 'var(--ink-muted)' }}
+                    >
+                      Manage in Admin
+                    </span>
+                  ) : null}
                 </div>
-                {canWrite && (
-                  <button
-                    type="button"
-                    onClick={() => void deleteLeave(l.id)}
-                    className="p-1.5 opacity-60 hover:opacity-100 cursor-pointer"
-                    aria-label="Delete leave"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>

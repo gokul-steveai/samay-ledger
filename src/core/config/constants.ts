@@ -1,6 +1,8 @@
 export const ROUTES = {
   HOME: '/',
   DASHBOARD: '/dashboard',
+  PEOPLE: '/people',
+  APPROVALS: '/approvals',
   ADMIN: '/admin',
   MONTHLY: '/monthly',
   LEAVE: '/leave',
@@ -20,6 +22,10 @@ export const API_ROUTES = {
   AUTH_LOGOUT: '/api/auth/logout',
   AUTH_ME: '/api/auth/me',
   LEDGER_SYNC: '/api/ledger/sync',
+  HRMS_PEOPLE: '/api/hrms/people',
+  HRMS_DEPARTMENTS: '/api/hrms/departments',
+  HRMS_ANNOUNCEMENTS: '/api/hrms/announcements',
+  HRMS_REGULARIZATIONS: '/api/hrms/regularizations',
   ADMIN_TIME_SUMMARY: '/api/admin/time-summary',
   ADMIN_TIMESHEETS: '/api/admin/timesheets',
   ADMIN_USERS: '/api/admin/users',
@@ -29,20 +35,20 @@ export const API_ROUTES = {
   ADMIN_INVITATIONS: '/api/admin/invitations',
   ADMIN_HOLIDAYS: '/api/admin/holidays',
   ADMIN_AUDIT_LOGS: '/api/admin/audit-logs',
+  ADMIN_EMAIL_TEMPLATES: '/api/admin/email-templates',
   CRON_LEAVE_ACCRUAL: '/api/cron/leave-accrual',
+  CRON_SHORT_TIME_ALERT: '/api/cron/short-time-alert',
   AUTH_INVITE: '/api/auth/invite',
 } as const
 
-export const STORAGE_KEYS = {
-  CHANNEL_SYNC: 'chrono-atelier-sync-v1',
-  DB_NAME: 'chrono-atelier-db',
-} as const
-
 export const NAV_LABELS = {
-  WEEK: 'Week',
-  DASHBOARD: 'Dashboard',
-  ADMIN: 'Admin',
-  MONTH: 'Month',
+  HOME: 'Home',
+  WEEK: 'My Timesheet',
+  DASHBOARD: 'Overview',
+  PEOPLE: 'Directory',
+  APPROVALS: 'Approvals',
+  ADMIN: 'HR Admin',
+  MONTH: 'Attendance',
   LEAVE: 'Leave',
   REPORTS: 'Reports',
   SETTINGS: 'Settings',
@@ -50,14 +56,22 @@ export const NAV_LABELS = {
 
 export const PAGE_COPY = {
   DASHBOARD: {
-    title: 'Dashboard',
-    description: 'Summary of your logged hours, targets, and activity.',
-    logTimeAction: 'Log time',
+    title: 'Home',
+    description: 'Attendance status, leave balance, holidays, and team updates.',
+    logTimeAction: 'My Timesheet',
     reportsAction: 'Reports',
   },
+  PEOPLE: {
+    title: 'People Directory',
+    description: 'Browse employees, departments, and reporting structure across your organization.',
+  },
+  APPROVALS: {
+    title: 'Approvals Inbox',
+    description: 'Review leave requests and attendance regularization requests.',
+  },
   ADMIN: {
-    title: 'Administration',
-    description: 'Manage members, roles, database status, and email settings.',
+    title: 'HR Administration',
+    description: 'Manage employees, leave policies, holidays, timesheets, and organization audit logs.',
     restrictedTitle: 'Admin access required',
     restrictedHint: 'You need an admin role to view this page.',
   },
