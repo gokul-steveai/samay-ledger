@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
-import { repoSetVerificationToken } from '@/adapters/auth/repository'
+import { replaceVerificationToken } from '@/adapters/auth/repository'
 import {
   createVerificationToken,
   sendVerificationEmail,
@@ -31,7 +31,7 @@ export async function POST(request: Request) {
     }
 
     const { rawToken, tokenHash, expiresAt } = createVerificationToken()
-    const user = await repoSetVerificationToken({
+    const user = await replaceVerificationToken({
       email: parsed.data.email,
       tokenHash,
       expiresAt,

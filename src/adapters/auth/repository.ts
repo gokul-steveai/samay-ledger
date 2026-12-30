@@ -25,7 +25,7 @@ function rowToStored(row: typeof schema.users.$inferSelect): StoredAuthUser {
   }
 }
 
-export async function repoGetOrCreateDefaultOrganization(): Promise<string> {
+export async function findOrCreateDefaultOrganization(): Promise<string> {
   const db = getDb()
   const [existing] = await db
     .select({ id: schema.organizations.id })
@@ -61,14 +61,14 @@ export async function repoGetOrCreateDefaultOrganization(): Promise<string> {
   return refetched.id
 }
 
-export async function repoGetUserOrganizationId(userId: string): Promise<string> {
+export async function findUserOrganizationId(userId: string): Promise<string> {
   const [row] = await getDb()
     .select({ organizationId: schema.users.organizationId })
     .from(schema.users)
     .where(eq(schema.users.id, userId))
     .limit(1)
   if (row?.organizationId) return row.organizationId
-  const defaultOrgId = await repoGetOrCreateDefaultOrganization()
+  const defaultOrgId = await findOrCreateDefaultOrganization()
   await getDb()
     .update(schema.users)
     .set({ organizationId: defaultOrgId, updatedAt: new Date() })
@@ -86,7 +86,7 @@ export function toPublicUser(user: StoredAuthUser): AuthUser {
   }
 }
 
-export async function repoFindUserByEmail(
+export async function findUserByEmail(
   email: string,
 ): Promise<StoredAuthUser | null> {
   const normalized = email.trim().toLowerCase()
@@ -98,7 +98,7 @@ export async function repoFindUserByEmail(
   return row ? rowToStored(row) : null
 }
 
-export async function repoRegisterUser(input: {
+export async function createUser(input: {
   name: string
   email: string
   password: string
@@ -108,7 +108,7 @@ export async function repoRegisterUser(input: {
 }): Promise<AuthUser> {
   const normalized = input.email.trim().toLowerCase()
   try {
-    const defaultOrgId = await repoGetOrCreateDefaultOrganization()
+    const defaultOrgId = await findOrCreateDefaultOrganization()
     return await getDb().transaction(async (tx) => {
       const userId = randomUUID()
       const [row] = await tx
@@ -145,7 +145,7 @@ export async function repoRegisterUser(input: {
   }
 }
 
-export async function repoVerifyEmailByTokenHash(
+export async function verifyEmailByTokenHash(
   tokenHash: string,
 ): Promise<AuthUser | null> {
   const now = new Date()
@@ -188,7 +188,7 @@ export async function repoVerifyEmailByTokenHash(
   })
 }
 
-export async function repoSetVerificationToken(input: {
+export async function replaceVerificationToken(input: {
   email: string
   tokenHash: string
   expiresAt: Date
@@ -227,7 +227,7 @@ export async function repoSetVerificationToken(input: {
   })
 }
 
-export async function repoListPublicUsers(
+export async function listPublicUsers(
   organizationId?: string,
 ): Promise<Array<AuthUser & { isRootAdmin: boolean }>> {
   const baseQuery = getDb().select().from(schema.users)
@@ -248,7 +248,7 @@ export async function repoListPublicUsers(
   })
 }
 
-export async function repoUpdateUserRole(
+export async function updateUserRole(
   email: string,
   role: Role,
 ): Promise<AuthUser | null> {

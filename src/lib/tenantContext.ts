@@ -3,8 +3,8 @@ import { sql } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { requirePermission } from '@/adapters/auth/guards'
 import {
-  repoFindUserByEmail,
-  repoGetUserOrganizationId,
+  findUserByEmail,
+  findUserOrganizationId,
 } from '@/adapters/auth/repository'
 import {
   isSuperAdminUser,
@@ -77,8 +77,8 @@ export async function withTenantRoute(
   if ('error' in auth) return auth.error
 
   const [organizationId, stored] = await Promise.all([
-    repoGetUserOrganizationId(auth.user.id),
-    repoFindUserByEmail(auth.user.email),
+    findUserOrganizationId(auth.user.id),
+    findUserByEmail(auth.user.email),
   ])
 
   const context: TenantContext = {

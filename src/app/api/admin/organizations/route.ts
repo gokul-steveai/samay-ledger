@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { writeAuditLog } from '@/adapters/audit/logger'
 import { requirePermission } from '@/adapters/auth/guards'
-import { repoFindUserByEmail } from '@/adapters/auth/repository'
+import { findUserByEmail } from '@/adapters/auth/repository'
 import { isSuperAdminUser } from '@/core/config/rbac'
 import { getDb, schema } from '@/db'
 import { isDatabaseConfigured } from '@/lib/db'
@@ -31,7 +31,7 @@ function slugify(name: string): string {
 async function assertSuperAdmin() {
   const auth = await requirePermission('members:manage')
   if ('error' in auth) return auth
-  const stored = await repoFindUserByEmail(auth.user.email)
+  const stored = await findUserByEmail(auth.user.email)
   if (!isSuperAdminUser({ email: auth.user.email, isRootAdmin: stored?.isRootAdmin })) {
     return {
       error: NextResponse.json(

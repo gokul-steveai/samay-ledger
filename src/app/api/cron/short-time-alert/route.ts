@@ -3,7 +3,7 @@ import { and, eq, gte, inArray, lte } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { writeAuditLog } from '@/adapters/audit/logger'
 import { requirePermission } from '@/adapters/auth/guards'
-import { repoGetUserOrganizationId } from '@/adapters/auth/repository'
+import { findUserOrganizationId } from '@/adapters/auth/repository'
 import { resolveEmailAdapter } from '@/adapters/email/registry'
 import { createDefaultSettings } from '@/core/config/defaults'
 import type { LeaveEntry, SettingsProfile, TimeSession } from '@/core/schemas/domain'
@@ -32,7 +32,7 @@ async function resolveCronScope(
   const auth = await requirePermission('members:manage')
   if ('error' in auth) return { ok: false }
 
-  const organizationId = await repoGetUserOrganizationId(auth.user.id)
+  const organizationId = await findUserOrganizationId(auth.user.id)
   return { ok: true, organizationId, forceRun: true }
 }
 

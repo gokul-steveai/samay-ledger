@@ -12,8 +12,8 @@ const TokenPayloadSchema = z.object({
   name: z.string().min(1),
   email: z.email(),
   role: RoleSchema,
-  createdAt: z.number().finite(),
-  exp: z.number().finite(),
+  createdAt: z.number(),
+  exp: z.number(),
 })
 
 export interface AuthUser {

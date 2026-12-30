@@ -42,11 +42,11 @@ export async function createTenantHoliday(input: {
 
   return created
     ? {
-        id: created.id,
-        holidayDate: created.holidayDate,
-        name: created.name,
-        createdAt: created.createdAt.getTime(),
-      }
+      id: created.id,
+      holidayDate: created.holidayDate,
+      name: created.name,
+      createdAt: created.createdAt.getTime(),
+    }
     : null
 }
 

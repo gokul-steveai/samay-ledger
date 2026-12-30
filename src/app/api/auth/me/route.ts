@@ -3,10 +3,10 @@ import { z } from 'zod'
 import { writeAuditLog } from '@/adapters/audit/logger'
 import { getSessionUser } from '@/adapters/auth/guards'
 import {
-  repoFindUserByEmail,
-  repoGetUserOrganizationId,
-  repoListPublicUsers,
-  repoUpdateUserRole,
+  findUserByEmail,
+  findUserOrganizationId,
+  listPublicUsers,
+  updateUserRole,
 } from '@/adapters/auth/repository'
 import { RoleSchema } from '@/adapters/auth/session'
 import { canChangeUserRole, hasPermission, isSuperAdminUser } from '@/core/config/rbac'
@@ -17,7 +17,7 @@ export async function GET() {
     return NextResponse.json({ user: null, members: [] })
   }
   const members = hasPermission(user.role, 'members:manage')
-    ? await repoListPublicUsers(await repoGetUserOrganizationId(user.id))
+    ? await listPublicUsers(await findUserOrganizationId(user.id))
     : []
   return NextResponse.json({ user, members })
 }
@@ -40,17 +40,17 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: 'Invalid role update' }, { status: 400 })
     }
 
-    const target = await repoFindUserByEmail(parsed.data.email)
+    const target = await findUserByEmail(parsed.data.email)
     if (!target) {
       return NextResponse.json({ error: 'Member not found' }, { status: 404 })
     }
 
-    const actorStored = await repoFindUserByEmail(actor.email)
+    const actorStored = await findUserByEmail(actor.email)
     const isSuper = isSuperAdminUser({
       email: actor.email,
       isRootAdmin: actorStored?.isRootAdmin,
     })
-    const actorOrgId = await repoGetUserOrganizationId(actor.id)
+    const actorOrgId = await findUserOrganizationId(actor.id)
 
     if (!isSuper && target.organizationId !== actorOrgId) {
       return NextResponse.json(
@@ -74,7 +74,7 @@ export async function PATCH(request: Request) {
       )
     }
 
-    const updated = await repoUpdateUserRole(parsed.data.email, parsed.data.role)
+    const updated = await updateUserRole(parsed.data.email, parsed.data.role)
     await writeAuditLog({
       organizationId: target.organizationId ?? actorOrgId,
       category: 'user',

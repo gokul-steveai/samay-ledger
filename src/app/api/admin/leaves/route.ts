@@ -19,7 +19,7 @@ const AdjustBalanceSchema = z.object({
   action: z.literal('adjust_balance'),
   userId: z.string().min(1),
   leaveType: LeaveTypeSchema,
-  deltaDays: z.number().finite().refine((value) => value !== 0, 'Delta must be non-zero'),
+  deltaDays: z.number().refine((value) => value !== 0, 'Delta must be non-zero'),
   reason: z.string().max(300).default(''),
 })
 
@@ -28,7 +28,7 @@ const BulkAdjustBalanceSchema = z.object({
   applyToAll: z.boolean().default(false),
   userIds: z.array(z.string().min(1)).max(500).default([]),
   leaveType: z.enum(['pto', 'sick']),
-  deltaDays: z.number().finite().refine((value) => value !== 0, 'Delta must be non-zero'),
+  deltaDays: z.number().refine((value) => value !== 0, 'Delta must be non-zero'),
   reason: z.string().max(300).default(''),
 })
 

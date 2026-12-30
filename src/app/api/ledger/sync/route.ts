@@ -3,7 +3,7 @@ import { and, asc, desc, eq, inArray, ne } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { writeAuditLog } from '@/adapters/audit/logger'
 import { getSessionUser } from '@/adapters/auth/guards'
-import { repoGetUserOrganizationId } from '@/adapters/auth/repository'
+import { findUserOrganizationId } from '@/adapters/auth/repository'
 import { hasPermission } from '@/core/config/rbac'
 import { LedgerBackupSchema, type LeaveType } from '@/core/schemas/domain'
 import { getWeekdayIndex } from '@/core/utils/date'
@@ -48,7 +48,7 @@ export async function GET() {
 
   try {
     const db = getDb()
-    const organizationId = await repoGetUserOrganizationId(user.id)
+    const organizationId = await findUserOrganizationId(user.id)
     const [
       sessionRows,
       leaveRows,
@@ -166,18 +166,18 @@ export async function GET() {
       })),
       workPolicy: workPolicyRow
         ? {
-            timezone: workPolicyRow.timezone,
-            weekStartsOn: workPolicyRow.weekStartsOn === 0 ? (0 as const) : (1 as const),
-            weekdayTargets: {
-              mon: Number(workPolicyRow.monHours),
-              tue: Number(workPolicyRow.tueHours),
-              wed: Number(workPolicyRow.wedHours),
-              thu: Number(workPolicyRow.thuHours),
-              fri: Number(workPolicyRow.friHours),
-              sat: Number(workPolicyRow.satHours),
-              sun: Number(workPolicyRow.sunHours),
-            },
-          }
+          timezone: workPolicyRow.timezone,
+          weekStartsOn: workPolicyRow.weekStartsOn === 0 ? (0 as const) : (1 as const),
+          weekdayTargets: {
+            mon: Number(workPolicyRow.monHours),
+            tue: Number(workPolicyRow.tueHours),
+            wed: Number(workPolicyRow.wedHours),
+            thu: Number(workPolicyRow.thuHours),
+            fri: Number(workPolicyRow.friHours),
+            sat: Number(workPolicyRow.satHours),
+            sun: Number(workPolicyRow.sunHours),
+          },
+        }
         : null,
       settings: settingsRow?.profile ?? null,
     })
@@ -230,7 +230,7 @@ export async function PUT(request: Request) {
       )
     }
 
-    const organizationId = await repoGetUserOrganizationId(user.id)
+    const organizationId = await findUserOrganizationId(user.id)
     const now = new Date()
 
     const outcome = await getDb().transaction(async (tx) => {

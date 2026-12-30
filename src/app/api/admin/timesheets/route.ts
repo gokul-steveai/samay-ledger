@@ -12,7 +12,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const CreateSessionSchema = z.object({
   userId: z.string().min(1),
   workDate: z.string().regex(DATE_RE),
-  durationMinutes: z.number().finite().min(1).max(1440),
+  durationMinutes: z.number().min(1).max(1440),
   title: z.string().min(1).max(200),
   category: z.string().min(1).max(60).default('Engineering'),
   billable: z.boolean().default(false),
@@ -22,7 +22,7 @@ const CreateSessionSchema = z.object({
 const UpdateSessionSchema = z.object({
   id: z.string().min(1),
   workDate: z.string().regex(DATE_RE).optional(),
-  durationMinutes: z.number().finite().min(0).max(1440).optional(),
+  durationMinutes: z.number().min(0).max(1440).optional(),
   title: z.string().min(1).max(200).optional(),
   category: z.string().min(1).max(60).optional(),
   billable: z.boolean().optional(),

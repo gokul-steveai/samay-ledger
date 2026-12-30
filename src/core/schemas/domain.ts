@@ -21,16 +21,16 @@ export const WidgetSpanSchema = z.enum(['sm', 'md', 'lg', 'full'])
 export const TimeSessionSchema = z.object({
   id: z.string().min(1),
   dateKey: DateKeySchema,
-  startAt: z.number().finite(),
-  endAt: z.number().finite().nullable(),
-  durationMinutes: z.number().finite().min(0),
+  startAt: z.number(),
+  endAt: z.number().nullable(),
+  durationMinutes: z.number().min(0),
   title: z.string().max(160),
   category: z.string().min(1).max(60),
   tags: z.array(z.string().max(40)).default([]),
   source: SessionSourceSchema,
   billable: z.boolean().default(false),
   notes: z.string().max(2000).default(''),
-  updatedAt: z.number().finite(),
+  updatedAt: z.number(),
 })
 
 export const LeaveEntrySchema = z.object({
@@ -38,9 +38,9 @@ export const LeaveEntrySchema = z.object({
   startDateKey: DateKeySchema,
   endDateKey: DateKeySchema,
   type: LeaveTypeSchema,
-  hoursCredited: z.number().finite().min(0).max(24),
+  hoursCredited: z.number().min(0).max(24),
   note: z.string().max(500).default(''),
-  updatedAt: z.number().finite(),
+  updatedAt: z.number(),
 })
 
 export const DigestLogSchema = z.object({
@@ -48,7 +48,7 @@ export const DigestLogSchema = z.object({
   period: z.enum(['daily', 'weekly', 'monthly', 'short_time', 'upcoming']),
   recipient: z.string().min(3).max(400),
   subject: z.string().min(1).max(200),
-  sentAt: z.number().finite(),
+  sentAt: z.number(),
   status: z.enum(['sent', 'preview', 'draft', 'failed']),
   summaryHash: z.string().min(1),
 })
@@ -98,33 +98,33 @@ export const SettingsProfileSchema = z.object({
   featureFlags: FeatureFlagsSchema,
   widgets: z.array(WidgetLayoutItemSchema),
   emailRecipient: z.string().default(''),
-  updatedAt: z.number().finite(),
+  updatedAt: z.number(),
 })
 
 export const LeaveAuditActionSchema = z.enum(['credit', 'debit', 'apply', 'cancel'])
 
 export const LeaveBalancesSchema = z.object({
-  pto: z.number().finite().min(0).default(15),
-  sick: z.number().finite().min(0).default(10),
-  holiday: z.number().finite().min(0).default(0),
-  half_day: z.number().finite().min(0).default(0),
+  pto: z.number().min(0).default(15),
+  sick: z.number().min(0).default(10),
+  holiday: z.number().min(0).default(0),
+  half_day: z.number().min(0).default(0),
 })
 
 export const LeaveAuditLogSchema = z.object({
   id: z.string().min(1),
   leaveType: LeaveTypeSchema,
   action: LeaveAuditActionSchema,
-  deltaDays: z.number().finite(),
-  balanceBefore: z.number().finite().min(0),
-  balanceAfter: z.number().finite().min(0),
+  deltaDays: z.number(),
+  balanceBefore: z.number().min(0),
+  balanceAfter: z.number().min(0),
   leaveEntryId: z.string().nullable().default(null),
   reason: z.string().max(300).default(''),
-  createdAt: z.number().finite(),
+  createdAt: z.number(),
 })
 
 export const LedgerBackupSchema = z.object({
   schemaVersion: z.number().int().min(1),
-  exportedAt: z.number().finite(),
+  exportedAt: z.number(),
   app: z.string().min(1),
   sessions: z.array(TimeSessionSchema),
   leaves: z.array(LeaveEntrySchema),

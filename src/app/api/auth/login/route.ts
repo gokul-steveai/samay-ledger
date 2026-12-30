@@ -5,7 +5,7 @@ import {
   setSessionCookie,
   verifyPassword,
 } from '@/adapters/auth/session'
-import { repoFindUserByEmail, toPublicUser } from '@/adapters/auth/repository'
+import { findUserByEmail, toPublicUser } from '@/adapters/auth/repository'
 import { checkRateLimit, getClientKey } from '@/lib/rateLimit'
 
 const LoginSchema = z.object({
@@ -32,7 +32,7 @@ export async function POST(request: Request) {
       )
     }
 
-    const existing = await repoFindUserByEmail(parsed.data.email)
+    const existing = await findUserByEmail(parsed.data.email)
     if (!existing || !verifyPassword(parsed.data.password, existing.passwordHash)) {
       return NextResponse.json(
         { error: 'Invalid email or password.' },

@@ -4,8 +4,8 @@ import { NextResponse } from 'next/server'
 import { writeAuditLog } from '@/adapters/audit/logger'
 import { requirePermission } from '@/adapters/auth/guards'
 import {
-  repoFindUserByEmail,
-  repoGetUserOrganizationId,
+  findUserByEmail,
+  findUserOrganizationId,
 } from '@/adapters/auth/repository'
 import { isSuperAdminUser } from '@/core/config/rbac'
 import { resolveAccrualStrategy } from '@/core/strategies/accrualStrategy'
@@ -25,14 +25,14 @@ async function resolveCronScope(
   const auth = await requirePermission('members:manage')
   if ('error' in auth) return { ok: false }
 
-  const stored = await repoFindUserByEmail(auth.user.email)
+  const stored = await findUserByEmail(auth.user.email)
   const isSuper = isSuperAdminUser({
     email: auth.user.email,
     isRootAdmin: stored?.isRootAdmin,
   })
   if (isSuper) return { ok: true, organizationId: null }
 
-  const organizationId = await repoGetUserOrganizationId(auth.user.id)
+  const organizationId = await findUserOrganizationId(auth.user.id)
   return { ok: true, organizationId }
 }
 
@@ -54,9 +54,9 @@ export async function POST(request: Request) {
     const now = new Date()
     const filter = scope.organizationId
       ? and(
-          inArray(schema.leaveAccrualPolicies.leaveType, ['pto', 'sick']),
-          eq(schema.leaveAccrualPolicies.organizationId, scope.organizationId),
-        )
+        inArray(schema.leaveAccrualPolicies.leaveType, ['pto', 'sick']),
+        eq(schema.leaveAccrualPolicies.organizationId, scope.organizationId),
+      )
       : inArray(schema.leaveAccrualPolicies.leaveType, ['pto', 'sick'])
 
     const policies = await db
