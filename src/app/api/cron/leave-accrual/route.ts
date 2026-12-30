@@ -75,9 +75,14 @@ export async function POST(request: Request) {
 
       await db.transaction(async (tx) => {
         const orgUsers = await tx
-          .select({ id: schema.users.id })
-          .from(schema.users)
-          .where(eq(schema.users.organizationId, policy.organizationId))
+          .select({ id: schema.organizationMemberships.userId })
+          .from(schema.organizationMemberships)
+          .where(
+            and(
+              eq(schema.organizationMemberships.organizationId, policy.organizationId),
+              eq(schema.organizationMemberships.status, 'active'),
+            ),
+          )
 
         for (const employee of orgUsers) {
           await tx

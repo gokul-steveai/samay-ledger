@@ -113,11 +113,13 @@ export async function updateDepartment(input: {
     if (input.leadUserId) {
       const [leadUser] = await tx
         .select({ id: schema.users.id })
-        .from(schema.users)
+        .from(schema.organizationMemberships)
+        .innerJoin(schema.users, eq(schema.users.id, schema.organizationMemberships.userId))
         .where(
           and(
-            eq(schema.users.id, input.leadUserId),
-            eq(schema.users.organizationId, organizationId),
+            eq(schema.organizationMemberships.organizationId, organizationId),
+            eq(schema.organizationMemberships.userId, input.leadUserId),
+            eq(schema.organizationMemberships.status, 'active'),
           ),
         )
         .limit(1)
@@ -230,11 +232,17 @@ export async function listTenantDirectory(): Promise<EmployeeDirectoryItem[]> {
         id: schema.users.id,
         name: schema.users.name,
         email: schema.users.email,
-        role: schema.users.role,
+        role: schema.organizationMemberships.role,
         isRootAdmin: schema.users.isRootAdmin,
       })
-      .from(schema.users)
-      .where(eq(schema.users.organizationId, organizationId))
+      .from(schema.organizationMemberships)
+      .innerJoin(schema.users, eq(schema.users.id, schema.organizationMemberships.userId))
+      .where(
+        and(
+          eq(schema.organizationMemberships.organizationId, organizationId),
+          eq(schema.organizationMemberships.status, 'active'),
+        ),
+      )
       .orderBy(asc(schema.users.name)),
     db
       .select()
@@ -270,6 +278,7 @@ export async function listTenantDirectory(): Promise<EmployeeDirectoryItem[]> {
       employmentType: (profile?.employmentType ?? 'full_time') as EmploymentType,
       employmentStatus: (profile?.employmentStatus ?? 'active') as EmploymentStatus,
       joinDate: profile?.joinDate ?? null,
+      birthDate: profile?.birthDate ?? null,
       phone: profile?.phone ?? '',
       location: profile?.location ?? '',
     }
@@ -286,6 +295,7 @@ export async function upsertEmployeeProfile(input: {
   employmentType?: EmploymentType
   employmentStatus?: EmploymentStatus
   joinDate?: string | null
+  birthDate?: string | null
   phone?: string
   location?: string
 }): Promise<boolean> {
@@ -295,11 +305,13 @@ export async function upsertEmployeeProfile(input: {
   return withTenantTransaction(async (tx) => {
     const [targetUser] = await tx
       .select({ id: schema.users.id, name: schema.users.name })
-      .from(schema.users)
+      .from(schema.organizationMemberships)
+      .innerJoin(schema.users, eq(schema.users.id, schema.organizationMemberships.userId))
       .where(
         and(
-          eq(schema.users.id, input.userId),
-          eq(schema.users.organizationId, organizationId),
+          eq(schema.organizationMemberships.organizationId, organizationId),
+          eq(schema.organizationMemberships.userId, input.userId),
+          eq(schema.organizationMemberships.status, 'active'),
         ),
       )
       .limit(1)
@@ -329,6 +341,8 @@ export async function upsertEmployeeProfile(input: {
       employmentStatus: input.employmentStatus ?? existing?.employmentStatus ?? 'active',
       joinDate:
         input.joinDate !== undefined ? input.joinDate : (existing?.joinDate ?? null),
+      birthDate:
+        input.birthDate !== undefined ? input.birthDate : (existing?.birthDate ?? null),
       phone: input.phone ?? existing?.phone ?? '',
       location: input.location ?? existing?.location ?? '',
       updatedAt: now,
@@ -358,6 +372,81 @@ export async function upsertEmployeeProfile(input: {
       tx,
     )
     return true
+  })
+}
+
+export async function softDeleteEmployee(input: {
+  userId: string
+  actorUserId: string
+}): Promise<{ ok: true } | { ok: false; status: 403 | 404; error: string }> {
+  const organizationId = getTenantId()
+  const now = new Date()
+
+  return withTenantTransaction(async (tx) => {
+    const [target] = await tx
+      .select({
+        id: schema.users.id,
+        name: schema.users.name,
+        email: schema.users.email,
+        isRootAdmin: schema.users.isRootAdmin,
+      })
+      .from(schema.organizationMemberships)
+      .innerJoin(schema.users, eq(schema.users.id, schema.organizationMemberships.userId))
+      .where(
+        and(
+          eq(schema.organizationMemberships.organizationId, organizationId),
+          eq(schema.organizationMemberships.userId, input.userId),
+          eq(schema.organizationMemberships.status, 'active'),
+        ),
+      )
+      .limit(1)
+
+    if (!target) {
+      return { ok: false as const, status: 404 as const, error: 'Employee not found in organization.' }
+    }
+    if (target.id === input.actorUserId) {
+      return { ok: false as const, status: 403 as const, error: 'You cannot deactivate your own account.' }
+    }
+    if (target.isRootAdmin) {
+      return { ok: false as const, status: 403 as const, error: 'Cannot remove the root admin.' }
+    }
+
+    await tx
+      .update(schema.organizationMemberships)
+      .set({ status: 'suspended', updatedAt: now })
+      .where(
+        and(
+          eq(schema.organizationMemberships.organizationId, organizationId),
+          eq(schema.organizationMemberships.userId, input.userId),
+        ),
+      )
+
+    await tx
+      .update(schema.employeeProfiles)
+      .set({ employmentStatus: 'exited', updatedAt: now })
+      .where(
+        and(
+          eq(schema.employeeProfiles.organizationId, organizationId),
+          eq(schema.employeeProfiles.userId, input.userId),
+        ),
+      )
+
+    await writeAuditLog(
+      {
+        organizationId,
+        category: 'user',
+        action: 'employee.soft_deleted',
+        actorUserId: input.actorUserId,
+        targetUserId: target.id,
+        entityType: 'user',
+        entityId: target.id,
+        summary: `Deactivated employee ${target.name} (${target.email})`,
+        createdAt: now,
+      },
+      tx,
+    )
+
+    return { ok: true as const }
   })
 }
 

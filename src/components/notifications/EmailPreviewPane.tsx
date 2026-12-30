@@ -9,7 +9,10 @@ import {
 } from '@/modules/notifications/domain'
 
 export function EmailPreviewPane({ template }: { template: EmailTemplateRecord }) {
-  const sampleVariables = useMemo(() => getSampleTemplateVariables(), [])
+  const sampleVariables = useMemo(
+    () => getSampleTemplateVariables(template.templateKey),
+    [template.templateKey],
+  )
   const rendered = useMemo(
     () => renderEmailTemplate(template, sampleVariables),
     [template, sampleVariables],

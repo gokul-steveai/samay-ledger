@@ -255,7 +255,7 @@ export function OrgInvitesPanel({ isSuperAdmin }: { isSuperAdmin: boolean }) {
                       color: 'var(--accent)',
                     }}
                   >
-                    {org.memberCount} members
+                    {org.memberCount} {org.memberCount === 1 ? 'member' : 'members'}
                   </span>
                 </div>
               ))}

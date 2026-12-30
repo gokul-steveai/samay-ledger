@@ -6,13 +6,23 @@ import { EmailPreviewPane } from '@/components/notifications/EmailPreviewPane'
 import { EmailTemplateEditor } from '@/components/notifications/EmailTemplateEditor'
 import { ShortTimeAlertConfigCard } from '@/components/notifications/ShortTimeAlertConfigCard'
 import { API_ROUTES } from '@/core/config/constants'
-import type {
-  EmailTemplateRecord,
-  ShortTimeAlertConfig,
+import {
+  EMAIL_TEMPLATE_KEYS,
+  type EmailTemplateKey,
+  type EmailTemplateRecord,
+  type ShortTimeAlertConfig,
 } from '@/modules/notifications/domain'
 
+const TEMPLATE_LABELS: Record<EmailTemplateKey, string> = {
+  short_time_alert: 'Short Time Alert',
+  weekly_report: 'Weekly Report',
+  monthly_report: 'Monthly Report',
+  birthday_wish: 'Birthday Wish',
+}
+
 export function OrgEmailAlertsPanel() {
-  const [template, setTemplate] = useState<EmailTemplateRecord | null>(null)
+  const [templates, setTemplates] = useState<EmailTemplateRecord[]>([])
+  const [activeKey, setActiveKey] = useState<EmailTemplateKey>('short_time_alert')
   const [config, setConfig] = useState<ShortTimeAlertConfig | null>(null)
   const [loading, setLoading] = useState(true)
   const [savingConfig, setSavingConfig] = useState(false)
@@ -23,25 +33,47 @@ export function OrgEmailAlertsPanel() {
     let active = true
     fetch(API_ROUTES.ADMIN_EMAIL_TEMPLATES)
       .then((res) => res.json())
-      .then((data: { template?: EmailTemplateRecord; config?: ShortTimeAlertConfig; error?: string }) => {
-        if (!active) return
-        if (data.error) {
-          toast.error(data.error)
-        } else {
-          setTemplate(data.template ?? null)
-          setConfig(data.config ?? null)
-        }
-        setLoading(false)
-      })
+      .then(
+        (data: {
+          templates?: EmailTemplateRecord[]
+          template?: EmailTemplateRecord
+          config?: ShortTimeAlertConfig
+          error?: string
+        }) => {
+          if (!active) return
+          if (data.error) {
+            toast.error(data.error)
+          } else {
+            const loaded =
+              data.templates && data.templates.length > 0
+                ? data.templates
+                : data.template
+                  ? [data.template]
+                  : []
+            setTemplates(loaded)
+            setConfig(data.config ?? null)
+          }
+          setLoading(false)
+        },
+      )
       .catch(() => {
         if (!active) return
-        toast.error('Unable to load email alert settings.')
+        toast.error('Unable to load email template settings.')
         setLoading(false)
       })
     return () => {
       active = false
     }
   }, [])
+
+  const activeTemplate =
+    templates.find((item) => item.templateKey === activeKey) ?? templates[0] ?? null
+
+  const updateActiveTemplate = (next: EmailTemplateRecord) => {
+    setTemplates((current) =>
+      current.map((item) => (item.templateKey === next.templateKey ? next : item)),
+    )
+  }
 
   const handleSaveConfig = async () => {
     if (!config) return
@@ -59,7 +91,11 @@ export function OrgEmailAlertsPanel() {
           notifyAdmin: config.notifyAdmin,
         }),
       })
-      const data = (await res.json()) as { ok?: boolean; config?: ShortTimeAlertConfig; error?: string }
+      const data = (await res.json()) as {
+        ok?: boolean
+        config?: ShortTimeAlertConfig
+        error?: string
+      }
       if (!res.ok || !data.ok) {
         toast.error(data.error ?? 'Failed to save schedule rule.')
         return
@@ -74,7 +110,7 @@ export function OrgEmailAlertsPanel() {
   }
 
   const handleSaveTemplate = async () => {
-    if (!template) return
+    if (!activeTemplate) return
     setSavingTemplate(true)
     try {
       const res = await fetch(API_ROUTES.ADMIN_EMAIL_TEMPLATES, {
@@ -82,25 +118,29 @@ export function OrgEmailAlertsPanel() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           kind: 'template',
-          templateKey: 'short_time_alert',
-          name: template.name,
-          subject: template.subject,
-          heading: template.heading,
-          bodyText: template.bodyText,
-          ctaLabel: template.ctaLabel,
-          ctaUrl: template.ctaUrl,
-          accentColor: template.accentColor,
-          footerText: template.footerText,
-          enabled: template.enabled,
+          templateKey: activeTemplate.templateKey,
+          name: activeTemplate.name,
+          subject: activeTemplate.subject,
+          heading: activeTemplate.heading,
+          bodyText: activeTemplate.bodyText,
+          ctaLabel: activeTemplate.ctaLabel,
+          ctaUrl: activeTemplate.ctaUrl,
+          accentColor: activeTemplate.accentColor,
+          footerText: activeTemplate.footerText,
+          enabled: activeTemplate.enabled,
         }),
       })
-      const data = (await res.json()) as { ok?: boolean; template?: EmailTemplateRecord; error?: string }
+      const data = (await res.json()) as {
+        ok?: boolean
+        template?: EmailTemplateRecord
+        error?: string
+      }
       if (!res.ok || !data.ok) {
         toast.error(data.error ?? 'Failed to save email template.')
         return
       }
-      if (data.template) setTemplate(data.template)
-      toast.success('Email template saved')
+      if (data.template) updateActiveTemplate(data.template)
+      toast.success(`Saved "${activeTemplate.name}" template`)
     } catch {
       toast.error('Network error saving template.')
     } finally {
@@ -137,10 +177,10 @@ export function OrgEmailAlertsPanel() {
     }
   }
 
-  if (loading || !template || !config) {
+  if (loading || !activeTemplate || !config) {
     return (
       <p className="font-mono-tabular text-xs py-6" style={{ color: 'var(--ink-muted)' }}>
-        Loading email alert designer...
+        Loading email template designer...
       </p>
     )
   }
@@ -155,14 +195,36 @@ export function OrgEmailAlertsPanel() {
         onSave={() => void handleSaveConfig()}
         onRunNow={() => void handleRunNow()}
       />
+
+      <div className="flex flex-wrap gap-2">
+        {EMAIL_TEMPLATE_KEYS.map((key) => {
+          const active = key === activeTemplate.templateKey
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setActiveKey(key)}
+              className="rounded-xl border px-3.5 py-2 text-xs font-medium cursor-pointer transition-colors"
+              style={{
+                borderColor: active ? 'var(--accent)' : 'var(--border)',
+                background: active ? 'var(--accent-soft)' : 'var(--surface)',
+                color: active ? 'var(--accent)' : 'var(--ink-muted)',
+              }}
+            >
+              {TEMPLATE_LABELS[key]}
+            </button>
+          )
+        })}
+      </div>
+
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
         <EmailTemplateEditor
-          template={template}
+          template={activeTemplate}
           saving={savingTemplate}
-          onChange={setTemplate}
+          onChange={updateActiveTemplate}
           onSave={() => void handleSaveTemplate()}
         />
-        <EmailPreviewPane template={template} />
+        <EmailPreviewPane template={activeTemplate} />
       </div>
     </div>
   )

@@ -2,15 +2,17 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { withTenantRoute } from '@/lib/tenantContext'
 import {
-  getOrgShortTimeTemplate,
   getTenantShortTimeAlertConfig,
+  listOrgEmailTemplates,
   upsertTenantEmailTemplate,
   upsertTenantShortTimeAlertConfig,
 } from '@/modules/notifications/application'
 
 const UpdateTemplateSchema = z.object({
   kind: z.literal('template'),
-  templateKey: z.literal('short_time_alert').default('short_time_alert'),
+  templateKey: z
+    .enum(['short_time_alert', 'weekly_report', 'monthly_report', 'birthday_wish'])
+    .default('short_time_alert'),
   name: z.string().trim().min(1).max(80).default('Short Time Alert'),
   subject: z.string().trim().min(1).max(200),
   heading: z.string().trim().min(1).max(200),
@@ -39,11 +41,15 @@ const PutSchema = z.discriminatedUnion('kind', [UpdateTemplateSchema, UpdateConf
 export async function GET() {
   return withTenantRoute('members:manage', async (context) => {
     try {
-      const [template, config] = await Promise.all([
-        getOrgShortTimeTemplate(context.organizationId),
+      const [templates, config] = await Promise.all([
+        listOrgEmailTemplates(context.organizationId),
         getTenantShortTimeAlertConfig(),
       ])
-      return NextResponse.json({ template, config })
+      return NextResponse.json({
+        templates,
+        template: templates[0] ?? null,
+        config,
+      })
     } catch (error) {
       console.error('[admin/email-templates] load failed:', error)
       return NextResponse.json(

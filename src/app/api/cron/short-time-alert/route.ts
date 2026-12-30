@@ -108,10 +108,16 @@ export async function POST(request: Request) {
             id: schema.users.id,
             name: schema.users.name,
             email: schema.users.email,
-            role: schema.users.role,
+            role: schema.organizationMemberships.role,
           })
-          .from(schema.users)
-          .where(eq(schema.users.organizationId, org.id)),
+          .from(schema.organizationMemberships)
+          .innerJoin(schema.users, eq(schema.users.id, schema.organizationMemberships.userId))
+          .where(
+            and(
+              eq(schema.organizationMemberships.organizationId, org.id),
+              eq(schema.organizationMemberships.status, 'active'),
+            ),
+          ),
       ])
 
       const weekStartsOn = (workPolicy?.weekStartsOn === 0 ? 0 : 1) as 0 | 1

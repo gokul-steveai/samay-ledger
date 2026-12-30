@@ -322,20 +322,41 @@ export async function upsertMembership(input: {
 export async function listPublicUsers(
   organizationId?: string,
 ): Promise<Array<AuthUser & { isRootAdmin: boolean }>> {
-  const baseQuery = getDb().select().from(schema.users)
-  const rows = organizationId
-    ? await baseQuery
-      .where(eq(schema.users.organizationId, organizationId))
+  if (organizationId) {
+    const rows = await getDb()
+      .select({
+        user: schema.users,
+        membershipRole: schema.organizationMemberships.role,
+      })
+      .from(schema.organizationMemberships)
+      .innerJoin(schema.users, eq(schema.users.id, schema.organizationMemberships.userId))
+      .where(
+        and(
+          eq(schema.organizationMemberships.organizationId, organizationId),
+          eq(schema.organizationMemberships.status, 'active'),
+        ),
+      )
       .orderBy(desc(schema.users.isRootAdmin), asc(schema.users.createdAt))
-    : await baseQuery.orderBy(
-      desc(schema.users.isRootAdmin),
-      asc(schema.users.createdAt),
-    )
+
+    return rows.map(({ user, membershipRole }) => {
+      const stored = rowToStored(user)
+      return {
+        ...toPublicUser(stored),
+        role: membershipRole as Role,
+        isRootAdmin: stored.isRootAdmin,
+      }
+    })
+  }
+
+  const rows = await getDb()
+    .select()
+    .from(schema.users)
+    .orderBy(desc(schema.users.isRootAdmin), asc(schema.users.createdAt))
   return rows.map((row) => {
-    const s = rowToStored(row)
+    const stored = rowToStored(row)
     return {
-      ...toPublicUser(s),
-      isRootAdmin: s.isRootAdmin,
+      ...toPublicUser(stored),
+      isRootAdmin: stored.isRootAdmin,
     }
   })
 }

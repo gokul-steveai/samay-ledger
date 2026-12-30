@@ -49,6 +49,7 @@ export async function GET() {
   try {
     const db = getDb()
     const organizationId = user.activeOrgId ?? (await findUserOrganizationId(user.id))
+    const canViewAuditLogs = hasPermission(user.role, 'members:manage')
     const [
       sessionRows,
       leaveRows,
@@ -88,17 +89,19 @@ export async function GET() {
             eq(schema.leaveBalances.userId, user.id),
           ),
         ),
-      db
-        .select()
-        .from(schema.leaveAuditLogs)
-        .where(
-          and(
-            eq(schema.leaveAuditLogs.organizationId, organizationId),
-            eq(schema.leaveAuditLogs.userId, user.id),
-          ),
-        )
-        .orderBy(desc(schema.leaveAuditLogs.createdAt))
-        .limit(200),
+      canViewAuditLogs
+        ? db
+            .select()
+            .from(schema.leaveAuditLogs)
+            .where(
+              and(
+                eq(schema.leaveAuditLogs.organizationId, organizationId),
+                eq(schema.leaveAuditLogs.userId, user.id),
+              ),
+            )
+            .orderBy(desc(schema.leaveAuditLogs.createdAt))
+            .limit(200)
+        : Promise.resolve([]),
       db
         .select()
         .from(schema.digestLogs)

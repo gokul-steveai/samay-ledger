@@ -72,8 +72,14 @@ export async function GET(request: Request) {
             name: schema.users.name,
             email: schema.users.email,
           })
-          .from(schema.users)
-          .where(eq(schema.users.organizationId, orgId)),
+          .from(schema.organizationMemberships)
+          .innerJoin(schema.users, eq(schema.users.id, schema.organizationMemberships.userId))
+          .where(
+            and(
+              eq(schema.organizationMemberships.organizationId, orgId),
+              eq(schema.organizationMemberships.status, 'active'),
+            ),
+          ),
       ])
 
       return NextResponse.json({

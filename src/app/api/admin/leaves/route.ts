@@ -186,8 +186,14 @@ export async function GET() {
             name: schema.users.name,
             email: schema.users.email,
           })
-          .from(schema.users)
-          .where(eq(schema.users.organizationId, organizationId))
+          .from(schema.organizationMemberships)
+          .innerJoin(schema.users, eq(schema.users.id, schema.organizationMemberships.userId))
+          .where(
+            and(
+              eq(schema.organizationMemberships.organizationId, organizationId),
+              eq(schema.organizationMemberships.status, 'active'),
+            ),
+          )
           .orderBy(asc(schema.users.name)),
         db
           .select({
@@ -266,7 +272,7 @@ export async function PATCH(request: Request) {
             .where(
               and(
                 eq(schema.leaveEntries.id, parsed.data.leaveId),
-                eq(schema.users.organizationId, organizationId),
+                eq(schema.leaveEntries.organizationId, organizationId),
               ),
             )
             .for('update')
@@ -318,17 +324,23 @@ export async function PATCH(request: Request) {
         if (parsed.data.action === 'bulk_adjust_balance') {
           const targetUsers = parsed.data.applyToAll
             ? await tx
-              .select({ id: schema.users.id })
-              .from(schema.users)
-              .where(eq(schema.users.organizationId, organizationId))
+              .select({ id: schema.organizationMemberships.userId })
+              .from(schema.organizationMemberships)
+              .where(
+                and(
+                  eq(schema.organizationMemberships.organizationId, organizationId),
+                  eq(schema.organizationMemberships.status, 'active'),
+                ),
+              )
             : parsed.data.userIds.length > 0
               ? await tx
-                .select({ id: schema.users.id })
-                .from(schema.users)
+                .select({ id: schema.organizationMemberships.userId })
+                .from(schema.organizationMemberships)
                 .where(
                   and(
-                    eq(schema.users.organizationId, organizationId),
-                    inArray(schema.users.id, parsed.data.userIds),
+                    eq(schema.organizationMemberships.organizationId, organizationId),
+                    eq(schema.organizationMemberships.status, 'active'),
+                    inArray(schema.organizationMemberships.userId, parsed.data.userIds),
                   ),
                 )
               : []
@@ -365,12 +377,13 @@ export async function PATCH(request: Request) {
         }
 
         const [member] = await tx
-          .select({ id: schema.users.id })
-          .from(schema.users)
+          .select({ id: schema.organizationMemberships.userId })
+          .from(schema.organizationMemberships)
           .where(
             and(
-              eq(schema.users.id, parsed.data.userId),
-              eq(schema.users.organizationId, organizationId),
+              eq(schema.organizationMemberships.userId, parsed.data.userId),
+              eq(schema.organizationMemberships.organizationId, organizationId),
+              eq(schema.organizationMemberships.status, 'active'),
             ),
           )
           .limit(1)
@@ -439,7 +452,7 @@ export async function DELETE(request: Request) {
           .where(
             and(
               eq(schema.leaveEntries.id, leaveId),
-              eq(schema.users.organizationId, organizationId),
+              eq(schema.leaveEntries.organizationId, organizationId),
             ),
           )
           .for('update')

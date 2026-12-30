@@ -32,10 +32,12 @@ interface SidebarProps {
 function SidebarNavGroup({
   items,
   pathname,
+  userRole,
   onNavigate,
 }: {
   items: NavItem[]
   pathname: string
+  userRole: Role
   onNavigate?: () => void
 }) {
   return (
@@ -43,6 +45,14 @@ function SidebarNavGroup({
       {items.map((item) => {
         const active = isRouteActive(pathname, item.href)
         const Icon = item.icon
+        const label =
+          item.href === ROUTES.PEOPLE
+            ? userRole === 'admin' || userRole === 'owner'
+              ? 'Directory'
+              : userRole === 'manager'
+                ? 'My Team'
+                : 'My Profile'
+            : item.label
         return (
           <Link
             key={item.href}
@@ -64,7 +74,7 @@ function SidebarNavGroup({
               className="h-4 w-4 shrink-0"
               style={{ color: active ? 'var(--accent)' : 'var(--ink-muted)' }}
             />
-            <span className="truncate">{item.label}</span>
+            <span className="truncate">{label}</span>
           </Link>
         )
       })}
@@ -142,6 +152,7 @@ export function Sidebar({
             <SidebarNavGroup
               items={SELF_SERVICE_NAV}
               pathname={pathname}
+              userRole={userRole}
               onNavigate={onNavigate}
             />
           </div>
@@ -157,6 +168,7 @@ export function Sidebar({
               <SidebarNavGroup
                 items={ORG_NAV}
                 pathname={pathname}
+                userRole={userRole}
                 onNavigate={onNavigate}
               />
             </div>

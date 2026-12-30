@@ -374,6 +374,7 @@ export const employeeProfiles = pgTable(
     employmentType: text('employment_type').notNull().default('full_time'),
     employmentStatus: text('employment_status').notNull().default('active'),
     joinDate: date('join_date', { mode: 'string' }),
+    birthDate: date('birth_date', { mode: 'string' }),
     phone: text('phone').notNull().default(''),
     location: text('location').notNull().default(''),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

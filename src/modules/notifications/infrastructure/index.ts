@@ -4,7 +4,8 @@ import { writeAuditLog } from '@/adapters/audit/logger'
 import { getDb, schema } from '@/db'
 import { getTenantId, withTenantTransaction } from '@/lib/tenantContext'
 import {
-  DEFAULT_SHORT_TIME_TEMPLATE,
+  DEFAULT_TEMPLATES_BY_KEY,
+  EMAIL_TEMPLATE_KEYS,
   type EmailTemplateKey,
   type EmailTemplateRecord,
   type ShortTimeAlertConfig,
@@ -27,8 +28,9 @@ function mapTemplateRow(row: typeof schema.emailTemplates.$inferSelect): EmailTe
   }
 }
 
-export async function getOrgShortTimeTemplate(
+export async function getOrgEmailTemplate(
   organizationId: string,
+  templateKey: EmailTemplateKey,
 ): Promise<EmailTemplateRecord> {
   const db = getDb()
   const [existing] = await db
@@ -37,7 +39,7 @@ export async function getOrgShortTimeTemplate(
     .where(
       and(
         eq(schema.emailTemplates.organizationId, organizationId),
-        eq(schema.emailTemplates.templateKey, 'short_time_alert'),
+        eq(schema.emailTemplates.templateKey, templateKey),
       ),
     )
     .limit(1)
@@ -45,10 +47,35 @@ export async function getOrgShortTimeTemplate(
   if (existing) return mapTemplateRow(existing)
 
   return {
-    id: 'default',
-    ...DEFAULT_SHORT_TIME_TEMPLATE,
+    id: `default_${templateKey}`,
+    ...DEFAULT_TEMPLATES_BY_KEY[templateKey],
     updatedAt: Date.now(),
   }
+}
+
+export async function getOrgShortTimeTemplate(
+  organizationId: string,
+): Promise<EmailTemplateRecord> {
+  return getOrgEmailTemplate(organizationId, 'short_time_alert')
+}
+
+export async function listOrgEmailTemplates(
+  organizationId: string,
+): Promise<EmailTemplateRecord[]> {
+  const rows = await getDb()
+    .select()
+    .from(schema.emailTemplates)
+    .where(eq(schema.emailTemplates.organizationId, organizationId))
+  const rowMap = new Map(rows.map((row) => [row.templateKey as EmailTemplateKey, mapTemplateRow(row)]))
+
+  return EMAIL_TEMPLATE_KEYS.map(
+    (key) =>
+      rowMap.get(key) ?? {
+        id: `default_${key}`,
+        ...DEFAULT_TEMPLATES_BY_KEY[key],
+        updatedAt: Date.now(),
+      },
+  )
 }
 
 export async function getTenantShortTimeAlertConfig(): Promise<ShortTimeAlertConfig> {

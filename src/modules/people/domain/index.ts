@@ -48,6 +48,7 @@ export interface EmployeeDirectoryItem {
   employmentType: EmploymentType
   employmentStatus: EmploymentStatus
   joinDate: string | null
+  birthDate: string | null
   phone: string
   location: string
 }
