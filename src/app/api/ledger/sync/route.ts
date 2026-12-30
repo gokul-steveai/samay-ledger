@@ -152,7 +152,7 @@ export async function GET() {
       })),
       digestLogs: digestRows.map((row) => ({
         id: row.id,
-        period: row.period,
+        period: row.period === 'short_time_alert' ? 'short_time' : row.period,
         recipient: row.recipient,
         subject: row.subject,
         sentAt: row.sentAt.getTime(),
@@ -184,6 +184,15 @@ export async function GET() {
   } catch (err) {
     console.error('[ledger/sync] load failed:', err)
     return NextResponse.json({ error: 'Unable to load ledger data.' }, { status: 500 })
+  }
+}
+
+class SyncHttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: Record<string, unknown>,
+  ) {
+    super(String(body.error ?? 'Sync aborted'))
   }
 }
 
@@ -253,10 +262,7 @@ export async function PUT(request: Request) {
             )
             .limit(1)
           if (conflicting.length > 0) {
-            return {
-              status: 403 as const,
-              body: { error: 'Forbidden: conflicting session identifier.' },
-            }
+            throw new SyncHttpError(403, { error: 'Forbidden: conflicting session identifier.' })
           }
         }
 
@@ -273,12 +279,9 @@ export async function PUT(request: Request) {
           for (const session of parsed.data.sessions) {
             if (existingSessionIds.has(session.id)) continue
             if (holidaySet.has(session.dateKey) || isZeroTargetWeekday(session.dateKey, workPolicy)) {
-              return {
-                status: 403 as const,
-                body: {
-                  error: `Only an Admin can log time on an organization holiday or off day (${session.dateKey}).`,
-                },
-              }
+              throw new SyncHttpError(403, {
+                error: `Only an Admin can log time on an organization holiday or off day (${session.dateKey}).`,
+              })
             }
           }
         }
@@ -340,22 +343,35 @@ export async function PUT(request: Request) {
       if (canWriteLeave) {
         const incomingLeaves = parsed.data.leaves.filter((leave) => leave.type !== 'holiday')
 
-        if (!isAdmin && parsed.data.leaves.some((leave) => leave.type === 'holiday')) {
-          return {
-            status: 403 as const,
-            body: {
+        const incomingHolidayIds = parsed.data.leaves
+          .filter((leave) => leave.type === 'holiday')
+          .map((leave) => leave.id)
+        if (!isAdmin && incomingHolidayIds.length > 0) {
+          const existingHolidayRows = await tx
+            .select({ id: schema.leaveEntries.id })
+            .from(schema.leaveEntries)
+            .where(
+              and(
+                eq(schema.leaveEntries.userId, user.id),
+                eq(schema.leaveEntries.type, 'holiday'),
+                inArray(schema.leaveEntries.id, incomingHolidayIds),
+              ),
+            )
+          const existingHolidayIdSet = new Set(existingHolidayRows.map((row) => row.id))
+          const hasNewHoliday = incomingHolidayIds.some((id) => !existingHolidayIdSet.has(id))
+          if (hasNewHoliday) {
+            throw new SyncHttpError(403, {
               error: 'Only an Admin can create or modify organization holidays from the Admin panel.',
-            },
+            })
           }
         }
 
         for (let index = 0; index < incomingLeaves.length; index++) {
           const current = incomingLeaves[index]!
           if (current.endDateKey < current.startDateKey) {
-            return {
-              status: 400 as const,
-              body: { error: 'Leave end date must be on or after start date.' },
-            }
+            throw new SyncHttpError(400, {
+              error: 'Leave end date must be on or after start date.',
+            })
           }
           for (let otherIndex = index + 1; otherIndex < incomingLeaves.length; otherIndex++) {
             const other = incomingLeaves[otherIndex]!
@@ -363,12 +379,9 @@ export async function PUT(request: Request) {
               current.startDateKey <= other.endDateKey &&
               current.endDateKey >= other.startDateKey
             ) {
-              return {
-                status: 409 as const,
-                body: {
-                  error: `Overlapping leave entries (${current.startDateKey} to ${current.endDateKey}).`,
-                },
-              }
+              throw new SyncHttpError(409, {
+                error: `Overlapping leave entries (${current.startDateKey} to ${current.endDateKey}).`,
+              })
             }
           }
         }
@@ -386,10 +399,9 @@ export async function PUT(request: Request) {
             )
             .limit(1)
           if (conflictingLeaves.length > 0) {
-            return {
-              status: 403 as const,
-              body: { error: 'Forbidden: conflicting leave identifier.' },
-            }
+            throw new SyncHttpError(403, {
+              error: 'Forbidden: conflicting leave identifier.',
+            })
           }
         }
 
@@ -424,7 +436,12 @@ export async function PUT(request: Request) {
             if (refundDays > 0) {
               await tx
                 .insert(schema.leaveBalances)
-                .values({ userId: user.id, leaveType: bucket, balanceDays: 0, updatedAt: now })
+                .values({
+                  userId: user.id,
+                  leaveType: bucket,
+                  balanceDays: DEFAULT_LEAVE_BALANCES[bucket],
+                  updatedAt: now,
+                })
                 .onConflictDoNothing()
               const [locked] = await tx
                 .select({ balanceDays: schema.leaveBalances.balanceDays })
@@ -484,12 +501,18 @@ export async function PUT(request: Request) {
         for (const leave of incomingLeaves) {
           const existing = existingMap.get(leave.id)
           if (existing) {
+            const chargedFieldChanged =
+              existing.startDate !== leave.startDateKey ||
+              existing.endDate !== leave.endDateKey ||
+              existing.type !== leave.type
+            if (chargedFieldChanged && existing.status !== 'rejected') {
+              throw new SyncHttpError(409, {
+                error: 'Cannot modify dates or type of an existing leave. Cancel and re-apply instead.',
+              })
+            }
             await tx
               .update(schema.leaveEntries)
               .set({
-                startDate: leave.startDateKey,
-                endDate: leave.endDateKey,
-                type: leave.type,
                 hoursCredited: leave.hoursCredited,
                 note: leave.note,
                 updatedAt: new Date(leave.updatedAt),
@@ -508,7 +531,12 @@ export async function PUT(request: Request) {
           if (bucket && days > 0) {
             await tx
               .insert(schema.leaveBalances)
-              .values({ userId: user.id, leaveType: bucket, balanceDays: 0, updatedAt: now })
+              .values({
+                userId: user.id,
+                leaveType: bucket,
+                balanceDays: DEFAULT_LEAVE_BALANCES[bucket],
+                updatedAt: now,
+              })
               .onConflictDoNothing()
             const [locked] = await tx
               .select({ balanceDays: schema.leaveBalances.balanceDays })
@@ -520,15 +548,12 @@ export async function PUT(request: Request) {
                 ),
               )
               .for('update')
-            const before = Number(locked?.balanceDays ?? 0)
+            const before = Number(locked?.balanceDays ?? DEFAULT_LEAVE_BALANCES[bucket])
             const after = Math.round((before - days) * 100) / 100
             if (after < 0) {
-              return {
-                status: 409 as const,
-                body: {
-                  error: `Insufficient ${bucket.toUpperCase()} balance (${before}d available, ${days}d requested).`,
-                },
-              }
+              throw new SyncHttpError(409, {
+                error: `Insufficient ${bucket.toUpperCase()} balance (${before}d available, ${days}d requested).`,
+              })
             }
             await tx
               .update(schema.leaveBalances)
@@ -613,6 +638,9 @@ export async function PUT(request: Request) {
 
     return NextResponse.json(outcome.body, { status: outcome.status })
   } catch (err) {
+    if (err instanceof SyncHttpError) {
+      return NextResponse.json(err.body, { status: err.status })
+    }
     console.error('[ledger/sync] sync failed:', err)
     return NextResponse.json({ error: 'Unable to sync ledger' }, { status: 500 })
   }

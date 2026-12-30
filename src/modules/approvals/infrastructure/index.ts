@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import { writeAuditLog } from '@/adapters/audit/logger'
 import { getDb, schema } from '@/db'
 import { getTenantId, withTenantTransaction } from '@/lib/tenantContext'
@@ -32,7 +32,10 @@ export async function listRegularizations(options: {
     .from(schema.attendanceRegularizations)
     .innerJoin(schema.users, eq(schema.users.id, schema.attendanceRegularizations.userId))
     .where(and(...conditions))
-    .orderBy(desc(schema.attendanceRegularizations.createdAt))
+    .orderBy(
+      desc(sql`CASE WHEN ${schema.attendanceRegularizations.status} = 'pending' THEN 1 ELSE 0 END`),
+      desc(schema.attendanceRegularizations.createdAt),
+    )
     .limit(100)
 
   return rows.map((row) => ({
@@ -104,7 +107,7 @@ export async function reviewRegularization(input: {
   status: 'approved' | 'rejected'
   reviewNote: string
   actorUserId: string
-}): Promise<{ ok: true } | { ok: false; error: string; status: 404 }> {
+}): Promise<{ ok: true } | { ok: false; error: string; status: 404 | 409 }> {
   const organizationId = getTenantId()
   const now = new Date()
 
@@ -114,6 +117,10 @@ export async function reviewRegularization(input: {
         id: schema.attendanceRegularizations.id,
         userId: schema.attendanceRegularizations.userId,
         workDate: schema.attendanceRegularizations.workDate,
+        requestedCheckIn: schema.attendanceRegularizations.requestedCheckIn,
+        requestedCheckOut: schema.attendanceRegularizations.requestedCheckOut,
+        reason: schema.attendanceRegularizations.reason,
+        status: schema.attendanceRegularizations.status,
       })
       .from(schema.attendanceRegularizations)
       .where(
@@ -122,10 +129,44 @@ export async function reviewRegularization(input: {
           eq(schema.attendanceRegularizations.organizationId, organizationId),
         ),
       )
+      .for('update')
       .limit(1)
 
     if (!existing) {
       return { ok: false as const, error: 'Regularization request not found.', status: 404 as const }
+    }
+    if (existing.status !== 'pending') {
+      return {
+        ok: false as const,
+        error: `Request has already been ${existing.status}.`,
+        status: 409 as const,
+      }
+    }
+
+    if (input.status === 'approved') {
+      const startAt = new Date(`${existing.workDate}T${existing.requestedCheckIn}:00Z`)
+      const endAt = new Date(`${existing.workDate}T${existing.requestedCheckOut}:00Z`)
+      const durationMinutes = Math.max(
+        0,
+        Math.round((endAt.getTime() - startAt.getTime()) / 60_000),
+      )
+
+      await tx.insert(schema.timeSessions).values({
+        id: randomUUID(),
+        userId: existing.userId,
+        workDate: existing.workDate,
+        startAt,
+        endAt,
+        durationMinutes,
+        title: 'Attendance Regularization',
+        category: 'Regularization',
+        tags: ['regularization'],
+        source: 'manual',
+        billable: false,
+        notes: existing.reason,
+        createdAt: now,
+        updatedAt: now,
+      })
     }
 
     await tx
@@ -137,7 +178,12 @@ export async function reviewRegularization(input: {
         reviewedAt: now,
         updatedAt: now,
       })
-      .where(eq(schema.attendanceRegularizations.id, existing.id))
+      .where(
+        and(
+          eq(schema.attendanceRegularizations.id, existing.id),
+          eq(schema.attendanceRegularizations.status, 'pending'),
+        ),
+      )
 
     await writeAuditLog(
       {

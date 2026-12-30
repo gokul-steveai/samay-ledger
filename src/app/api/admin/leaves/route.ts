@@ -38,6 +38,15 @@ const PatchSchema = z.discriminatedUnion('action', [
   BulkAdjustBalanceSchema,
 ])
 
+class TransactionHttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: Record<string, unknown>,
+  ) {
+    super(String(body.error ?? 'Transaction aborted'))
+  }
+}
+
 async function adjustUserBalanceTx(
   tx: Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0],
   input: {
@@ -258,7 +267,9 @@ export async function PATCH(request: Request) {
             )
             .for('update')
 
-          if (!entry) return { status: 404 as const, body: { error: 'Leave entry not found.' } }
+          if (!entry) {
+            throw new TransactionHttpError(404, { error: 'Leave entry not found.' })
+          }
           if (entry.status === parsed.data.status) {
             return { status: 200 as const, body: { ok: true, status: entry.status } }
           }
@@ -319,10 +330,9 @@ export async function PATCH(request: Request) {
               : []
 
           if (targetUsers.length === 0) {
-            return {
-              status: 400 as const,
-              body: { error: 'Select at least one employee in this organization.' },
-            }
+            throw new TransactionHttpError(400, {
+              error: 'Select at least one employee in this organization.',
+            })
           }
 
           let updatedCount = 0
@@ -340,7 +350,7 @@ export async function PATCH(request: Request) {
               now,
             })
             if (!result.ok) {
-              return { status: 409 as const, body: { error: result.error } }
+              throw new TransactionHttpError(409, { error: result.error })
             }
             updatedCount += 1
           }
@@ -362,10 +372,9 @@ export async function PATCH(request: Request) {
           .limit(1)
 
         if (!member) {
-          return {
-            status: 404 as const,
-            body: { error: 'Employee not found in organization.' },
-          }
+          throw new TransactionHttpError(404, {
+            error: 'Employee not found in organization.',
+          })
         }
 
         const result = await adjustUserBalanceTx(tx, {
@@ -380,7 +389,9 @@ export async function PATCH(request: Request) {
           allowNegativeCheck: true,
           now,
         })
-        if (!result.ok) return { status: 409 as const, body: { error: result.error } }
+        if (!result.ok) {
+          throw new TransactionHttpError(409, { error: result.error })
+        }
         return {
           status: 200 as const,
           body: { ok: true, balanceBefore: result.before, balanceAfter: result.after },
@@ -389,6 +400,9 @@ export async function PATCH(request: Request) {
 
       return NextResponse.json(outcome.body, { status: outcome.status })
     } catch (error) {
+      if (error instanceof TransactionHttpError) {
+        return NextResponse.json(error.body, { status: error.status })
+      }
       console.error('[admin/leaves] patch failed:', error)
       return NextResponse.json({ error: 'Unable to update leave record.' }, { status: 500 })
     }
