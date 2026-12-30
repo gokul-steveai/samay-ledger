@@ -13,6 +13,7 @@ import {
   Send,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { PrepareMailPanel } from '@/components/notifications/PrepareMailPanel'
 import { ReportComposerPanel } from '@/components/reports/ReportComposerPanel'
 import { ReportReviewPanel } from '@/components/reports/ReportReviewPanel'
 import { MetricCard } from '@/components/ui/MetricCard'
@@ -43,7 +44,6 @@ export default function InsightsPage() {
   const recordDigestLog = useChronoStore((s) => s.recordDigestLog)
   const updateSettings = useChronoStore((s) => s.updateSettings)
   const deleteLeave = useChronoStore((s) => s.deleteLeave)
-  const authUser = useAuthStore((s) => s.user)
   const canSend = useAuthStore((s) => s.can('digests:send'))
 
   const [reportMode, setReportMode] = useState<ReportMode>('weekly')
@@ -235,53 +235,52 @@ export default function InsightsPage() {
     <div className="space-y-6">
       <PageHeader
         title={PAGE_COPY.REPORTS.title}
-        description={PAGE_COPY.REPORTS.description}
+        description={
+          canSend
+            ? PAGE_COPY.REPORTS.description
+            : 'Review your weekly and monthly logged hours, targets, and coverage.'
+        }
         actions={
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void saveDraft()}
-              className="chrono-btn-ghost inline-flex items-center gap-1.5 px-3 py-2 text-xs cursor-pointer"
+          canSend ? (
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void saveDraft()}
+                className="chrono-btn-ghost inline-flex items-center gap-1.5 px-3 py-2 text-xs cursor-pointer"
+              >
+                <Save className="h-3.5 w-3.5" /> Save Draft
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runDigest(true)}
+                className="chrono-btn-ghost inline-flex items-center gap-1.5 px-3 py-2 text-xs cursor-pointer"
+              >
+                <Eye className="h-3.5 w-3.5" /> Preview
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runDigest(false)}
+                className="chrono-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs cursor-pointer disabled:opacity-45"
+              >
+                <Send className="h-3.5 w-3.5" /> Send Email
+              </button>
+            </div>
+          ) : (
+            <span
+              className="rounded-full border px-3 py-1 text-[11px]"
+              style={{ borderColor: 'var(--border)', color: 'var(--ink-muted)' }}
             >
-              <Save className="h-3.5 w-3.5" /> Save Draft
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void runDigest(true)}
-              className="chrono-btn-ghost inline-flex items-center gap-1.5 px-3 py-2 text-xs cursor-pointer"
-            >
-              <Eye className="h-3.5 w-3.5" /> Preview
-            </button>
-            <button
-              type="button"
-              disabled={busy || !canSend}
-              onClick={() => void runDigest(false)}
-              className="chrono-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs cursor-pointer disabled:opacity-45"
-            >
-              <Send className="h-3.5 w-3.5" /> {canSend ? 'Send Email' : 'Read-only'}
-            </button>
-          </div>
+              Automated emails managed by HR Admin
+            </span>
+          )
         }
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {!authUser && (
-        <div
-          className="chrono-card text-xs flex flex-wrap items-center justify-between gap-2"
-          style={{ borderColor: 'var(--warning)', background: 'var(--warning-soft)', color: 'var(--ink)' }}
-        >
-          <span>
-            Live Gmail sending requires signing in as an Owner, Admin, or Manager. Preview works without signing in.
-          </span>
-          <a href="/login" className="font-semibold underline" style={{ color: 'var(--accent)' }}>
-            Sign in
-          </a>
-        </div>
-      )}
-
-      <SegmentedTabs<ReportMode>
+        <SegmentedTabs<ReportMode>
           value={reportMode}
           onChange={(next) => {
             setReportMode(next)
@@ -353,28 +352,39 @@ export default function InsightsPage() {
         onDeleteLeave={deleteLeave}
       />
 
-      <ReportComposerPanel
-        recipient={recipient}
-        subject={subject}
-        summaryNote={summaryNote}
-        footerNote={footerNote}
-        reportThemeMode={reportThemeMode}
-        sections={sections}
-        onRecipientChange={setRecipientDraft}
-        onSubjectChange={setSubjectDraft}
-        onSummaryChange={setSummaryNote}
-        onFooterChange={setFooterNote}
-        onThemeModeChange={setReportThemeMode}
-        onToggleSection={(key) =>
-          setSections((prev) => ({ ...prev, [key]: !prev[key] }))
-        }
-        onAutoDraft={() => {
-          setSummaryNote(buildAutoDraftNote(reportMode, reportData))
-          toast.success('Draft note generated')
-        }}
-      />
+      {!canSend && (
+        <PrepareMailPanel
+          periodLabel={reportData.periodLabel}
+          loggedLabel={formatDuration(reportData.totalLogged)}
+          targetLabel={formatDuration(reportData.totalTarget)}
+          coveragePct={reportData.pct}
+        />
+      )}
 
-      {previewHtml && (
+      {canSend && (
+        <ReportComposerPanel
+          recipient={recipient}
+          subject={subject}
+          summaryNote={summaryNote}
+          footerNote={footerNote}
+          reportThemeMode={reportThemeMode}
+          sections={sections}
+          onRecipientChange={setRecipientDraft}
+          onSubjectChange={setSubjectDraft}
+          onSummaryChange={setSummaryNote}
+          onFooterChange={setFooterNote}
+          onThemeModeChange={setReportThemeMode}
+          onToggleSection={(key) =>
+            setSections((prev) => ({ ...prev, [key]: !prev[key] }))
+          }
+          onAutoDraft={() => {
+            setSummaryNote(buildAutoDraftNote(reportMode, reportData))
+            toast.success('Draft note generated')
+          }}
+        />
+      )}
+
+      {canSend && previewHtml && (
         <div className="chrono-card p-2">
           <div className="flex items-center gap-2 px-2 pb-2 text-[11px] font-mono-tabular" style={{ color: 'var(--ink-muted)' }}>
             <Eye className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
@@ -390,7 +400,7 @@ export default function InsightsPage() {
         </div>
       )}
 
-      {digestLogs.length > 0 && (
+      {canSend && digestLogs.length > 0 && (
         <div className="chrono-card">
           <h2 className="text-sm font-semibold mb-3" style={{ color: 'var(--ink)' }}>
             Drafts &amp; Sent History

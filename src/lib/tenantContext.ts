@@ -76,10 +76,11 @@ export async function withTenantRoute(
   const auth = await requirePermission(permission)
   if ('error' in auth) return auth.error
 
-  const [organizationId, stored] = await Promise.all([
-    findUserOrganizationId(auth.user.id),
+  const [fallbackOrgId, stored] = await Promise.all([
+    auth.user.activeOrgId ? Promise.resolve(auth.user.activeOrgId) : findUserOrganizationId(auth.user.id),
     findUserByEmail(auth.user.email),
   ])
+  const organizationId = auth.user.activeOrgId ?? fallbackOrgId
 
   const context: TenantContext = {
     organizationId,

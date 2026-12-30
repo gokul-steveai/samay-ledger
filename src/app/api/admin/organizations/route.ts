@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, sql } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { writeAuditLog } from '@/adapters/audit/logger'
@@ -66,10 +66,16 @@ export async function GET() {
         name: schema.organizations.name,
         slug: schema.organizations.slug,
         createdAt: schema.organizations.createdAt,
-        memberCount: sql<number>`count(${schema.users.id})::int`,
+        memberCount: sql<number>`count(${schema.organizationMemberships.userId})::int`,
       })
       .from(schema.organizations)
-      .leftJoin(schema.users, eq(schema.users.organizationId, schema.organizations.id))
+      .leftJoin(
+        schema.organizationMemberships,
+        and(
+          eq(schema.organizationMemberships.organizationId, schema.organizations.id),
+          eq(schema.organizationMemberships.status, 'active'),
+        ),
+      )
       .groupBy(
         schema.organizations.id,
         schema.organizations.name,

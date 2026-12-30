@@ -40,6 +40,7 @@ export function EmployeeProfileModal({
     employmentType: employee.employmentType,
     employmentStatus: employee.employmentStatus,
     joinDate: employee.joinDate ?? '',
+    birthDate: employee.birthDate ?? '',
     phone: employee.phone,
     location: employee.location,
   })
@@ -60,6 +61,7 @@ export function EmployeeProfileModal({
           employmentType: form.employmentType,
           employmentStatus: form.employmentStatus,
           joinDate: form.joinDate || null,
+          birthDate: form.birthDate || null,
           phone: form.phone.trim(),
           location: form.location.trim(),
         }),
@@ -174,7 +176,7 @@ export function EmployeeProfileModal({
                 </label>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="space-y-1 text-xs">
                   <span style={{ color: 'var(--ink-muted)' }}>Type</span>
                   <select
@@ -218,6 +220,16 @@ export function EmployeeProfileModal({
                     type="date"
                     value={form.joinDate}
                     onChange={(event) => setForm({ ...form, joinDate: event.target.value })}
+                    className="w-full rounded-lg border px-3 py-2 text-xs"
+                    style={FIELD_STYLE}
+                  />
+                </label>
+                <label className="space-y-1 text-xs">
+                  <span style={{ color: 'var(--ink-muted)' }}>Birthday</span>
+                  <input
+                    type="date"
+                    value={form.birthDate}
+                    onChange={(event) => setForm({ ...form, birthDate: event.target.value })}
                     className="w-full rounded-lg border px-3 py-2 text-xs"
                     style={FIELD_STYLE}
                   />

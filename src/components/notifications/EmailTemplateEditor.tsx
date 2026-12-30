@@ -3,8 +3,8 @@
 import { RotateCcw, Save } from 'lucide-react'
 import { FIELD_STYLE } from '@/components/ui/fieldStyles'
 import {
-  DEFAULT_SHORT_TIME_TEMPLATE,
-  SHORT_TIME_TEMPLATE_VARIABLES,
+  DEFAULT_TEMPLATES_BY_KEY,
+  TEMPLATE_VARIABLES_BY_KEY,
   type EmailTemplateRecord,
 } from '@/modules/notifications/domain'
 
@@ -28,10 +28,12 @@ export function EmailTemplateEditor({
     })
   }
 
+  const variables = TEMPLATE_VARIABLES_BY_KEY[template.templateKey]
+
   const resetDefaults = () => {
     onChange({
       ...template,
-      ...DEFAULT_SHORT_TIME_TEMPLATE,
+      ...DEFAULT_TEMPLATES_BY_KEY[template.templateKey],
     })
   }
 
@@ -95,7 +97,7 @@ export function EmailTemplateEditor({
             Insert Dynamic Variable
           </span>
           <div className="flex flex-wrap gap-1.5">
-            {SHORT_TIME_TEMPLATE_VARIABLES.map((spec) => (
+            {variables.map((spec) => (
               <button
                 key={spec.token}
                 type="button"

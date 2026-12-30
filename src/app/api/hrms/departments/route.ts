@@ -5,9 +5,17 @@ import {
   createTenantDepartment,
   deleteTenantDepartment,
   listTenantDepartments,
+  updateDepartment,
 } from '@/modules/people/application'
 
 const CreateDepartmentSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  code: z.string().trim().max(20).default(''),
+  leadUserId: z.string().min(1).nullable().default(null),
+})
+
+const UpdateDepartmentSchema = z.object({
+  id: z.string().min(1),
   name: z.string().trim().min(1).max(80),
   code: z.string().trim().max(20).default(''),
   leadUserId: z.string().min(1).nullable().default(null),
@@ -58,6 +66,51 @@ export async function POST(request: Request) {
       }
       console.error('[hrms/departments] create failed:', error)
       return NextResponse.json({ error: 'Unable to create department.' }, { status: 500 })
+    }
+  })
+}
+
+export async function PATCH(request: Request) {
+  return withTenantRoute('members:manage', async (context) => {
+    try {
+      const raw: unknown = await request.json()
+      const parsed = UpdateDepartmentSchema.safeParse(raw)
+      if (!parsed.success) {
+        return NextResponse.json(
+          { error: parsed.error.issues[0]?.message ?? 'Invalid department update payload.' },
+          { status: 400 },
+        )
+      }
+
+      const department = await updateDepartment({
+        id: parsed.data.id,
+        name: parsed.data.name,
+        code: parsed.data.code.toUpperCase(),
+        leadUserId: parsed.data.leadUserId,
+        actorUserId: context.userId,
+      })
+
+      if (!department) {
+        return NextResponse.json(
+          { error: 'Department or lead employee not found in organization.' },
+          { status: 404 },
+        )
+      }
+
+      return NextResponse.json({ ok: true, department })
+    } catch (error) {
+      const pgCode =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : ''
+      if (pgCode === '23505') {
+        return NextResponse.json(
+          { error: 'A department with that name already exists.' },
+          { status: 409 },
+        )
+      }
+      console.error('[hrms/departments] update failed:', error)
+      return NextResponse.json({ error: 'Unable to update department.' }, { status: 500 })
     }
   })
 }

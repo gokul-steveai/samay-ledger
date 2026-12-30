@@ -2,6 +2,8 @@ import { and, desc, eq } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requirePermission } from '@/adapters/auth/guards'
+import { findUserOrganizationId } from '@/adapters/auth/repository'
+import { hasPermission } from '@/core/config/rbac'
 import { LeaveTypeSchema } from '@/core/schemas/domain'
 import { createId } from '@/core/utils/date'
 import { getDb, schema } from '@/db'
@@ -28,7 +30,10 @@ export async function GET() {
   if ('error' in auth) return auth.error
 
   try {
+    const organizationId =
+      auth.user.activeOrgId ?? (await findUserOrganizationId(auth.user.id))
     const db = getDb()
+    const canViewAuditLogs = hasPermission(auth.user.role, 'members:manage')
     const [balRows, logRows] = await Promise.all([
       db
         .select({
@@ -37,23 +42,35 @@ export async function GET() {
           updated_at: schema.leaveBalances.updatedAt,
         })
         .from(schema.leaveBalances)
-        .where(eq(schema.leaveBalances.userId, auth.user.id)),
-      db
-        .select({
-          id: schema.leaveAuditLogs.id,
-          leave_type: schema.leaveAuditLogs.leaveType,
-          action: schema.leaveAuditLogs.action,
-          delta_days: schema.leaveAuditLogs.deltaDays,
-          balance_before: schema.leaveAuditLogs.balanceBefore,
-          balance_after: schema.leaveAuditLogs.balanceAfter,
-          leave_entry_id: schema.leaveAuditLogs.leaveEntryId,
-          reason: schema.leaveAuditLogs.reason,
-          created_at: schema.leaveAuditLogs.createdAt,
-        })
-        .from(schema.leaveAuditLogs)
-        .where(eq(schema.leaveAuditLogs.userId, auth.user.id))
-        .orderBy(desc(schema.leaveAuditLogs.createdAt))
-        .limit(100),
+        .where(
+          and(
+            eq(schema.leaveBalances.organizationId, organizationId),
+            eq(schema.leaveBalances.userId, auth.user.id),
+          ),
+        ),
+      canViewAuditLogs
+        ? db
+            .select({
+              id: schema.leaveAuditLogs.id,
+              leave_type: schema.leaveAuditLogs.leaveType,
+              action: schema.leaveAuditLogs.action,
+              delta_days: schema.leaveAuditLogs.deltaDays,
+              balance_before: schema.leaveAuditLogs.balanceBefore,
+              balance_after: schema.leaveAuditLogs.balanceAfter,
+              leave_entry_id: schema.leaveAuditLogs.leaveEntryId,
+              reason: schema.leaveAuditLogs.reason,
+              created_at: schema.leaveAuditLogs.createdAt,
+            })
+            .from(schema.leaveAuditLogs)
+            .where(
+              and(
+                eq(schema.leaveAuditLogs.organizationId, organizationId),
+                eq(schema.leaveAuditLogs.userId, auth.user.id),
+              ),
+            )
+            .orderBy(desc(schema.leaveAuditLogs.createdAt))
+            .limit(100)
+        : Promise.resolve([]),
     ])
 
     return NextResponse.json({
@@ -95,6 +112,8 @@ export async function POST(request: Request) {
       )
     }
 
+    const organizationId =
+      auth.user.activeOrgId ?? (await findUserOrganizationId(auth.user.id))
     const now = new Date()
     const auditId = createId()
 
@@ -102,6 +121,7 @@ export async function POST(request: Request) {
       await tx
         .insert(schema.leaveBalances)
         .values({
+          organizationId,
           userId: auth.user.id,
           leaveType: parsed.data.leaveType,
           balanceDays: 0,
@@ -114,6 +134,7 @@ export async function POST(request: Request) {
         .from(schema.leaveBalances)
         .where(
           and(
+            eq(schema.leaveBalances.organizationId, organizationId),
             eq(schema.leaveBalances.userId, auth.user.id),
             eq(schema.leaveBalances.leaveType, parsed.data.leaveType),
           ),
@@ -136,6 +157,7 @@ export async function POST(request: Request) {
         .set({ balanceDays: nextAfter, updatedAt: now })
         .where(
           and(
+            eq(schema.leaveBalances.organizationId, organizationId),
             eq(schema.leaveBalances.userId, auth.user.id),
             eq(schema.leaveBalances.leaveType, parsed.data.leaveType),
           ),
@@ -143,6 +165,7 @@ export async function POST(request: Request) {
 
       await tx.insert(schema.leaveAuditLogs).values({
         id: auditId,
+        organizationId,
         userId: auth.user.id,
         actorUserId: auth.user.id,
         leaveType: parsed.data.leaveType,

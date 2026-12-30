@@ -75,14 +75,20 @@ export async function POST(request: Request) {
 
       await db.transaction(async (tx) => {
         const orgUsers = await tx
-          .select({ id: schema.users.id })
-          .from(schema.users)
-          .where(eq(schema.users.organizationId, policy.organizationId))
+          .select({ id: schema.organizationMemberships.userId })
+          .from(schema.organizationMemberships)
+          .where(
+            and(
+              eq(schema.organizationMemberships.organizationId, policy.organizationId),
+              eq(schema.organizationMemberships.status, 'active'),
+            ),
+          )
 
         for (const employee of orgUsers) {
           await tx
             .insert(schema.leaveBalances)
             .values({
+              organizationId: policy.organizationId,
               userId: employee.id,
               leaveType: policy.leaveType,
               balanceDays: 0,
@@ -95,6 +101,7 @@ export async function POST(request: Request) {
             .from(schema.leaveBalances)
             .where(
               and(
+                eq(schema.leaveBalances.organizationId, policy.organizationId),
                 eq(schema.leaveBalances.userId, employee.id),
                 eq(schema.leaveBalances.leaveType, policy.leaveType),
               ),
@@ -114,6 +121,7 @@ export async function POST(request: Request) {
             .set({ balanceDays: after, updatedAt: now })
             .where(
               and(
+                eq(schema.leaveBalances.organizationId, policy.organizationId),
                 eq(schema.leaveBalances.userId, employee.id),
                 eq(schema.leaveBalances.leaveType, policy.leaveType),
               ),
@@ -122,6 +130,7 @@ export async function POST(request: Request) {
           const reason = `Scheduled ${frequency.replace('_', ' ')} accrual`
           await tx.insert(schema.leaveAuditLogs).values({
             id: randomUUID(),
+            organizationId: policy.organizationId,
             userId: employee.id,
             actorUserId: null,
             leaveType: policy.leaveType,

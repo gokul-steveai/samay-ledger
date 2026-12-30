@@ -39,6 +39,7 @@ export const API_ROUTES = {
   CRON_LEAVE_ACCRUAL: '/api/cron/leave-accrual',
   CRON_SHORT_TIME_ALERT: '/api/cron/short-time-alert',
   AUTH_INVITE: '/api/auth/invite',
+  AUTH_SWITCH_ORG: '/api/auth/switch-org',
 } as const
 
 export const NAV_LABELS = {

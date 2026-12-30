@@ -21,10 +21,12 @@ import { NAV_LABELS, ROUTES } from '@/core/config/constants'
 import { THEME_PRESET_LIST } from '@/core/config/themes'
 import { formatDuration } from '@/core/utils/date'
 import { quickLogFromText } from '@/lib/quickLog'
+import { useAuthStore } from '@/stores/useAuthStore'
 import { useChronoStore } from '@/stores/useChronoStore'
 
 export function CommandPalette() {
   const router = useRouter()
+  const canAdmin = useAuthStore((state) => state.can('members:manage'))
   const open = useChronoStore((s) => s.commandOpen)
   const setOpen = useChronoStore((s) => s.setCommandOpen)
   const setThemeStudioOpen = useChronoStore((s) => s.setThemeStudioOpen)
@@ -122,13 +124,18 @@ export function CommandPalette() {
 
         <Command.Group heading="Navigate" className="px-1 py-1.5 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--ink-muted)' }}>
           {[
+            { label: NAV_LABELS.HOME, href: ROUTES.DASHBOARD, icon: LayoutDashboard },
             { label: NAV_LABELS.WEEK, href: ROUTES.HOME, icon: CalendarRange },
-            { label: NAV_LABELS.DASHBOARD, href: ROUTES.DASHBOARD, icon: LayoutDashboard },
-            { label: NAV_LABELS.ADMIN, href: ROUTES.ADMIN, icon: ShieldCheck },
             { label: NAV_LABELS.MONTH, href: ROUTES.MONTHLY, icon: CalendarDays },
             { label: NAV_LABELS.LEAVE, href: ROUTES.LEAVE, icon: Palmtree },
             { label: NAV_LABELS.REPORTS, href: ROUTES.INSIGHTS, icon: Sparkles },
             { label: NAV_LABELS.SETTINGS, href: ROUTES.SETTINGS, icon: Settings },
+            ...(canAdmin
+              ? [
+                  { label: NAV_LABELS.APPROVALS, href: ROUTES.APPROVALS, icon: ShieldCheck },
+                  { label: NAV_LABELS.ADMIN, href: ROUTES.ADMIN, icon: ShieldCheck },
+                ]
+              : []),
           ].map((nav) => {
             const Icon = nav.icon
             return (

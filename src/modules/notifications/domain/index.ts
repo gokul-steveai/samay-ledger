@@ -1,4 +1,15 @@
-export type EmailTemplateKey = 'short_time_alert'
+export type EmailTemplateKey =
+  | 'short_time_alert'
+  | 'weekly_report'
+  | 'monthly_report'
+  | 'birthday_wish'
+
+export const EMAIL_TEMPLATE_KEYS: readonly EmailTemplateKey[] = [
+  'short_time_alert',
+  'weekly_report',
+  'monthly_report',
+  'birthday_wish',
+] as const
 
 export interface EmailTemplateRecord {
   id: string
@@ -41,23 +52,95 @@ export const SHORT_TIME_TEMPLATE_VARIABLES: readonly TemplateVariableSpec[] = [
   { token: '{{holidayCount}}', label: 'Org Holidays', sample: '1' },
 ]
 
-export const DEFAULT_SHORT_TIME_TEMPLATE: Omit<EmailTemplateRecord, 'id' | 'updatedAt'> = {
-  templateKey: 'short_time_alert',
-  name: 'Short Time Alert',
-  subject: 'Weekly timesheet shortfall reminder ({{shortfallHours}} remaining)',
-  heading: 'Friendly reminder to complete your weekly hours',
-  bodyText:
-    'Hi {{employeeName}},\n\nFor the week of {{weekRange}}, you have logged {{loggedHours}} against an adjusted target of {{targetHours}} (after {{holidayCount}} organization holiday).\n\nYou are currently short by {{shortfallHours}}. Please update your timesheet or submit an attendance regularization request if needed.',
-  ctaLabel: 'Open My Timesheet',
-  ctaUrl: '',
-  accentColor: '#0f766e',
-  footerText: 'Automated notification from {{organizationName}} HRMS',
-  enabled: true,
+export const REPORT_TEMPLATE_VARIABLES: readonly TemplateVariableSpec[] = [
+  { token: '{{employeeName}}', label: 'Employee Name', sample: 'Aarav Sharma' },
+  { token: '{{organizationName}}', label: 'Organization', sample: 'StevesAI Labs' },
+  { token: '{{periodLabel}}', label: 'Period', sample: 'Dec 2026' },
+  { token: '{{loggedHours}}', label: 'Logged Hours', sample: '162h 30m' },
+  { token: '{{targetHours}}', label: 'Target Hours', sample: '170h 00m' },
+  { token: '{{coveragePct}}', label: 'Coverage %', sample: '96%' },
+  { token: '{{leaveHours}}', label: 'Leave Hours', sample: '8h 30m' },
+]
+
+export const BIRTHDAY_TEMPLATE_VARIABLES: readonly TemplateVariableSpec[] = [
+  { token: '{{employeeName}}', label: 'Employee Name', sample: 'Aarav Sharma' },
+  { token: '{{organizationName}}', label: 'Organization', sample: 'StevesAI Labs' },
+  { token: '{{departmentName}}', label: 'Department', sample: 'Engineering' },
+  { token: '{{birthdayDate}}', label: 'Date', sample: 'December 30' },
+]
+
+export const TEMPLATE_VARIABLES_BY_KEY: Record<EmailTemplateKey, readonly TemplateVariableSpec[]> = {
+  short_time_alert: SHORT_TIME_TEMPLATE_VARIABLES,
+  weekly_report: REPORT_TEMPLATE_VARIABLES,
+  monthly_report: REPORT_TEMPLATE_VARIABLES,
+  birthday_wish: BIRTHDAY_TEMPLATE_VARIABLES,
 }
 
-export function getSampleTemplateVariables(): Record<string, string> {
+export const DEFAULT_TEMPLATES_BY_KEY: Record<
+  EmailTemplateKey,
+  Omit<EmailTemplateRecord, 'id' | 'updatedAt'>
+> = {
+  short_time_alert: {
+    templateKey: 'short_time_alert',
+    name: 'Short Time Alert',
+    subject: 'Weekly timesheet shortfall reminder ({{shortfallHours}} remaining)',
+    heading: 'Friendly reminder to complete your weekly hours',
+    bodyText:
+      'Hi {{employeeName}},\n\nFor the week of {{weekRange}}, you have logged {{loggedHours}} against an adjusted target of {{targetHours}} (after {{holidayCount}} organization holiday).\n\nYou are currently short by {{shortfallHours}}. Please update your timesheet or submit an attendance regularization request if needed.',
+    ctaLabel: 'Open My Timesheet',
+    ctaUrl: '',
+    accentColor: '#0f766e',
+    footerText: 'Automated notification from {{organizationName}} HRMS',
+    enabled: true,
+  },
+  weekly_report: {
+    templateKey: 'weekly_report',
+    name: 'Weekly Report',
+    subject: 'Weekly timesheet summary: {{periodLabel}} ({{coveragePct}})',
+    heading: 'Your weekly timesheet summary',
+    bodyText:
+      'Hi {{employeeName}},\n\nHere is your summary for {{periodLabel}}:\nLogged: {{loggedHours}} / Target: {{targetHours}} ({{coveragePct}} coverage).\nLeave credited: {{leaveHours}}.\n\nThank you for keeping your timesheet up to date.',
+    ctaLabel: 'View Reports',
+    ctaUrl: '',
+    accentColor: '#2563eb',
+    footerText: 'Automated weekly report from {{organizationName}} HRMS',
+    enabled: true,
+  },
+  monthly_report: {
+    templateKey: 'monthly_report',
+    name: 'Monthly Report',
+    subject: 'Monthly attendance & hours report: {{periodLabel}}',
+    heading: 'Monthly attendance summary',
+    bodyText:
+      'Hi {{employeeName}},\n\nHere is your attendance summary for {{periodLabel}}:\nTotal logged: {{loggedHours}} against a target of {{targetHours}} ({{coveragePct}} coverage).\nLeave credited: {{leaveHours}}.\n\nReach out to HR if any entry needs correction.',
+    ctaLabel: 'Review Attendance',
+    ctaUrl: '',
+    accentColor: '#4f46e5',
+    footerText: 'Automated monthly report from {{organizationName}} HRMS',
+    enabled: true,
+  },
+  birthday_wish: {
+    templateKey: 'birthday_wish',
+    name: 'Birthday Wish',
+    subject: 'Happy Birthday, {{employeeName}}!',
+    heading: 'Wishing you a wonderful birthday, {{employeeName}}',
+    bodyText:
+      'Hi {{employeeName}},\n\nEveryone at {{organizationName}} (especially the {{departmentName}} team) wishes you a very happy birthday on {{birthdayDate}}!\n\nThank you for everything you bring to the team. Enjoy your special day.',
+    ctaLabel: '',
+    ctaUrl: '',
+    accentColor: '#db2777',
+    footerText: 'Warm wishes from {{organizationName}} HR Team',
+    enabled: true,
+  },
+}
+
+export const DEFAULT_SHORT_TIME_TEMPLATE = DEFAULT_TEMPLATES_BY_KEY.short_time_alert
+
+export function getSampleTemplateVariables(
+  templateKey: EmailTemplateKey = 'short_time_alert',
+): Record<string, string> {
   const result: Record<string, string> = {}
-  for (const spec of SHORT_TIME_TEMPLATE_VARIABLES) {
+  for (const spec of TEMPLATE_VARIABLES_BY_KEY[templateKey]) {
     const key = spec.token.replace(/^\{\{|\}\}$/g, '')
     result[key] = spec.sample
   }

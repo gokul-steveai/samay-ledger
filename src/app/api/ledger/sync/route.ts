@@ -48,7 +48,8 @@ export async function GET() {
 
   try {
     const db = getDb()
-    const organizationId = await findUserOrganizationId(user.id)
+    const organizationId = user.activeOrgId ?? (await findUserOrganizationId(user.id))
+    const canViewAuditLogs = hasPermission(user.role, 'members:manage')
     const [
       sessionRows,
       leaveRows,
@@ -62,27 +63,54 @@ export async function GET() {
       db
         .select()
         .from(schema.timeSessions)
-        .where(eq(schema.timeSessions.userId, user.id))
+        .where(
+          and(
+            eq(schema.timeSessions.organizationId, organizationId),
+            eq(schema.timeSessions.userId, user.id),
+          ),
+        )
         .orderBy(desc(schema.timeSessions.startAt)),
       db
         .select()
         .from(schema.leaveEntries)
-        .where(eq(schema.leaveEntries.userId, user.id))
+        .where(
+          and(
+            eq(schema.leaveEntries.organizationId, organizationId),
+            eq(schema.leaveEntries.userId, user.id),
+          ),
+        )
         .orderBy(desc(schema.leaveEntries.startDate)),
       db
         .select()
         .from(schema.leaveBalances)
-        .where(eq(schema.leaveBalances.userId, user.id)),
-      db
-        .select()
-        .from(schema.leaveAuditLogs)
-        .where(eq(schema.leaveAuditLogs.userId, user.id))
-        .orderBy(desc(schema.leaveAuditLogs.createdAt))
-        .limit(200),
+        .where(
+          and(
+            eq(schema.leaveBalances.organizationId, organizationId),
+            eq(schema.leaveBalances.userId, user.id),
+          ),
+        ),
+      canViewAuditLogs
+        ? db
+            .select()
+            .from(schema.leaveAuditLogs)
+            .where(
+              and(
+                eq(schema.leaveAuditLogs.organizationId, organizationId),
+                eq(schema.leaveAuditLogs.userId, user.id),
+              ),
+            )
+            .orderBy(desc(schema.leaveAuditLogs.createdAt))
+            .limit(200)
+        : Promise.resolve([]),
       db
         .select()
         .from(schema.digestLogs)
-        .where(eq(schema.digestLogs.userId, user.id))
+        .where(
+          and(
+            eq(schema.digestLogs.organizationId, organizationId),
+            eq(schema.digestLogs.userId, user.id),
+          ),
+        )
         .orderBy(desc(schema.digestLogs.sentAt))
         .limit(100),
       db
@@ -230,7 +258,7 @@ export async function PUT(request: Request) {
       )
     }
 
-    const organizationId = await findUserOrganizationId(user.id)
+    const organizationId = user.activeOrgId ?? (await findUserOrganizationId(user.id))
     const now = new Date()
 
     const outcome = await getDb().transaction(async (tx) => {
@@ -272,7 +300,12 @@ export async function PUT(request: Request) {
             workDate: schema.timeSessions.workDate,
           })
           .from(schema.timeSessions)
-          .where(eq(schema.timeSessions.userId, user.id))
+          .where(
+            and(
+              eq(schema.timeSessions.organizationId, organizationId),
+              eq(schema.timeSessions.userId, user.id),
+            ),
+          )
         const existingSessionIds = new Set(existingSessions.map((row) => row.id))
 
         if (!isAdmin) {
@@ -296,6 +329,7 @@ export async function PUT(request: Request) {
             .delete(schema.timeSessions)
             .where(
               and(
+                eq(schema.timeSessions.organizationId, organizationId),
                 eq(schema.timeSessions.userId, user.id),
                 inArray(schema.timeSessions.id, sessionIdsToDelete),
               ),
@@ -307,6 +341,7 @@ export async function PUT(request: Request) {
             .insert(schema.timeSessions)
             .values({
               id: session.id,
+              organizationId,
               userId: user.id,
               workDate: session.dateKey,
               startAt: new Date(session.startAt),
@@ -410,6 +445,7 @@ export async function PUT(request: Request) {
           .from(schema.leaveEntries)
           .where(
             and(
+              eq(schema.leaveEntries.organizationId, organizationId),
               eq(schema.leaveEntries.userId, user.id),
               ne(schema.leaveEntries.type, 'holiday'),
             ),
@@ -437,6 +473,7 @@ export async function PUT(request: Request) {
               await tx
                 .insert(schema.leaveBalances)
                 .values({
+                  organizationId,
                   userId: user.id,
                   leaveType: bucket,
                   balanceDays: DEFAULT_LEAVE_BALANCES[bucket],
@@ -448,6 +485,7 @@ export async function PUT(request: Request) {
                 .from(schema.leaveBalances)
                 .where(
                   and(
+                    eq(schema.leaveBalances.organizationId, organizationId),
                     eq(schema.leaveBalances.userId, user.id),
                     eq(schema.leaveBalances.leaveType, bucket),
                   ),
@@ -460,6 +498,7 @@ export async function PUT(request: Request) {
                 .set({ balanceDays: after, updatedAt: now })
                 .where(
                   and(
+                    eq(schema.leaveBalances.organizationId, organizationId),
                     eq(schema.leaveBalances.userId, user.id),
                     eq(schema.leaveBalances.leaveType, bucket),
                   ),
@@ -467,6 +506,7 @@ export async function PUT(request: Request) {
               const reason = `Cancelled ${refundDays}d ${leaveType.replace('_', ' ')}`
               await tx.insert(schema.leaveAuditLogs).values({
                 id: randomUUID(),
+                organizationId,
                 userId: user.id,
                 actorUserId: user.id,
                 leaveType: bucket,
@@ -532,6 +572,7 @@ export async function PUT(request: Request) {
             await tx
               .insert(schema.leaveBalances)
               .values({
+                organizationId,
                 userId: user.id,
                 leaveType: bucket,
                 balanceDays: DEFAULT_LEAVE_BALANCES[bucket],
@@ -543,6 +584,7 @@ export async function PUT(request: Request) {
               .from(schema.leaveBalances)
               .where(
                 and(
+                  eq(schema.leaveBalances.organizationId, organizationId),
                   eq(schema.leaveBalances.userId, user.id),
                   eq(schema.leaveBalances.leaveType, bucket),
                 ),
@@ -560,6 +602,7 @@ export async function PUT(request: Request) {
               .set({ balanceDays: after, updatedAt: now })
               .where(
                 and(
+                  eq(schema.leaveBalances.organizationId, organizationId),
                   eq(schema.leaveBalances.userId, user.id),
                   eq(schema.leaveBalances.leaveType, bucket),
                 ),
@@ -568,6 +611,7 @@ export async function PUT(request: Request) {
               leave.note.trim() || `Applied ${days}d ${leave.type.replace('_', ' ')}`
             await tx.insert(schema.leaveAuditLogs).values({
               id: randomUUID(),
+              organizationId,
               userId: user.id,
               actorUserId: user.id,
               leaveType: bucket,
@@ -598,6 +642,7 @@ export async function PUT(request: Request) {
 
           await tx.insert(schema.leaveEntries).values({
             id: leave.id,
+            organizationId,
             userId: user.id,
             startDate: leave.startDateKey,
             endDate: leave.endDateKey,

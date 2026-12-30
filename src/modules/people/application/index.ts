@@ -19,5 +19,7 @@ export {
   listTenantAnnouncements,
   listTenantDepartments,
   listTenantDirectory,
+  softDeleteEmployee,
+  updateDepartment,
   upsertEmployeeProfile,
 } from '../infrastructure'

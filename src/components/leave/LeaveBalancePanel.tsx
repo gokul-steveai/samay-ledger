@@ -3,11 +3,13 @@
 import { History } from 'lucide-react'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { MetricCard } from '@/components/ui/MetricCard'
+import { useAuthStore } from '@/stores/useAuthStore'
 import { useChronoStore } from '@/stores/useChronoStore'
 
 export function LeaveBalancePanel() {
   const balances = useChronoStore((s) => s.leaveBalances)
   const auditLogs = useChronoStore((s) => s.leaveAuditLogs)
+  const canViewAuditLogs = useAuthStore((state) => state.can('members:manage'))
 
   return (
     <div className="space-y-4">
@@ -26,7 +28,8 @@ export function LeaveBalancePanel() {
         />
       </div>
 
-      <div className="chrono-card">
+      {canViewAuditLogs && (
+        <div className="chrono-card">
         <h2
           className="text-sm font-semibold mb-3 flex items-center gap-2"
           style={{ color: 'var(--ink)' }}
@@ -95,6 +98,7 @@ export function LeaveBalancePanel() {
           </div>
         )}
       </div>
+      )}
     </div>
   )
 }

@@ -2,10 +2,12 @@
 
 import Link from 'next/link'
 import { Building2, LogOut, Palette } from 'lucide-react'
+import { FIELD_STYLE } from '@/components/ui/fieldStyles'
 import { UserAvatar } from '@/components/ui/UserAvatar'
 import { BRAND } from '@/core/config/brand'
 import { ROUTES } from '@/core/config/constants'
 import { ROLE_LABELS, type Role } from '@/core/config/rbac'
+import type { ClientOrganization } from '@/stores/useAuthStore'
 import {
   isRouteActive,
   ORG_NAV,
@@ -17,6 +19,9 @@ interface SidebarProps {
   pathname: string
   userName: string
   userRole: Role
+  activeOrgId?: string
+  organizations: ClientOrganization[]
+  onSwitchOrg: (organizationId: string) => void
   themeName: string
   canAdmin: boolean
   onOpenTheme: () => void
@@ -27,10 +32,12 @@ interface SidebarProps {
 function SidebarNavGroup({
   items,
   pathname,
+  userRole,
   onNavigate,
 }: {
   items: NavItem[]
   pathname: string
+  userRole: Role
   onNavigate?: () => void
 }) {
   return (
@@ -38,6 +45,14 @@ function SidebarNavGroup({
       {items.map((item) => {
         const active = isRouteActive(pathname, item.href)
         const Icon = item.icon
+        const label =
+          item.href === ROUTES.PEOPLE
+            ? userRole === 'admin' || userRole === 'owner'
+              ? 'Directory'
+              : userRole === 'manager'
+                ? 'My Team'
+                : 'My Profile'
+            : item.label
         return (
           <Link
             key={item.href}
@@ -59,7 +74,7 @@ function SidebarNavGroup({
               className="h-4 w-4 shrink-0"
               style={{ color: active ? 'var(--accent)' : 'var(--ink-muted)' }}
             />
-            <span className="truncate">{item.label}</span>
+            <span className="truncate">{label}</span>
           </Link>
         )
       })}
@@ -71,6 +86,9 @@ export function Sidebar({
   pathname,
   userName,
   userRole,
+  activeOrgId,
+  organizations,
+  onSwitchOrg,
   themeName,
   canAdmin,
   onOpenTheme,
@@ -100,10 +118,28 @@ export function Sidebar({
               {BRAND.name}
             </p>
             <p className="truncate text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-              HRMS Workspace
+              {organizations.find((org) => org.id === activeOrgId)?.name ?? 'HRMS Workspace'}
             </p>
           </div>
         </Link>
+
+        {organizations.length > 1 && (
+          <div className="px-1">
+            <select
+              value={activeOrgId ?? organizations[0]?.id ?? ''}
+              onChange={(event) => onSwitchOrg(event.target.value)}
+              className="w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none"
+              style={FIELD_STYLE}
+              aria-label="Switch organization"
+            >
+              {organizations.map((org) => (
+                <option key={org.id} value={org.id}>
+                  {org.name} ({ROLE_LABELS[org.role]})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <nav className="space-y-5" aria-label="Primary navigation">
           <div className="space-y-1">
@@ -116,6 +152,7 @@ export function Sidebar({
             <SidebarNavGroup
               items={SELF_SERVICE_NAV}
               pathname={pathname}
+              userRole={userRole}
               onNavigate={onNavigate}
             />
           </div>
@@ -131,6 +168,7 @@ export function Sidebar({
               <SidebarNavGroup
                 items={ORG_NAV}
                 pathname={pathname}
+                userRole={userRole}
                 onNavigate={onNavigate}
               />
             </div>

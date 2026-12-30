@@ -73,11 +73,13 @@ export async function findTenantUserById(userId: string) {
       email: schema.users.email,
       isRootAdmin: schema.users.isRootAdmin,
     })
-    .from(schema.users)
+    .from(schema.organizationMemberships)
+    .innerJoin(schema.users, eq(schema.users.id, schema.organizationMemberships.userId))
     .where(
       and(
-        eq(schema.users.id, userId),
-        eq(schema.users.organizationId, organizationId),
+        eq(schema.organizationMemberships.organizationId, organizationId),
+        eq(schema.organizationMemberships.userId, userId),
+        eq(schema.organizationMemberships.status, 'active'),
       ),
     )
     .limit(1)

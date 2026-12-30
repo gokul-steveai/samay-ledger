@@ -1,4 +1,4 @@
-import { Building2, Mail, MapPin, Pencil, Phone } from 'lucide-react'
+import { Building2, Cake, Mail, MapPin, Pencil, Phone, Trash2 } from 'lucide-react'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { UserAvatar } from '@/components/ui/UserAvatar'
 import {
@@ -9,10 +9,18 @@ import {
 interface EmployeeCardProps {
   employee: EmployeeDirectoryItem
   canEdit: boolean
+  canDelete?: boolean
   onEdit: (employee: EmployeeDirectoryItem) => void
+  onDelete?: (employee: EmployeeDirectoryItem) => void
 }
 
-export function EmployeeCard({ employee, canEdit, onEdit }: EmployeeCardProps) {
+export function EmployeeCard({
+  employee,
+  canEdit,
+  canDelete = false,
+  onEdit,
+  onDelete,
+}: EmployeeCardProps) {
   return (
     <div className="chrono-card flex flex-col justify-between gap-4">
       <div className="flex items-start justify-between gap-3">
@@ -27,16 +35,31 @@ export function EmployeeCard({ employee, canEdit, onEdit }: EmployeeCardProps) {
             </p>
           </div>
         </div>
-        {canEdit && (
-          <button
-            type="button"
-            onClick={() => onEdit(employee)}
-            className="rounded-lg border p-1.5 cursor-pointer"
-            style={{ borderColor: 'var(--border)', color: 'var(--ink-muted)' }}
-            aria-label={`Edit profile for ${employee.name}`}
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </button>
+        {(canEdit || canDelete) && (
+          <div className="flex items-center gap-1 shrink-0">
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => onEdit(employee)}
+                className="rounded-lg border p-1.5 cursor-pointer"
+                style={{ borderColor: 'var(--border)', color: 'var(--ink-muted)' }}
+                aria-label={`Edit profile for ${employee.name}`}
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {canDelete && onDelete && (
+              <button
+                type="button"
+                onClick={() => onDelete(employee)}
+                className="rounded-lg border p-1.5 cursor-pointer"
+                style={{ borderColor: 'var(--border)', color: 'var(--danger)' }}
+                aria-label={`Deactivate ${employee.name}`}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -82,6 +105,12 @@ export function EmployeeCard({ employee, canEdit, onEdit }: EmployeeCardProps) {
           <p className="flex items-center gap-2 truncate">
             <Building2 className="h-3.5 w-3.5 shrink-0" />
             <span>Reports to {employee.managerName}</span>
+          </p>
+        )}
+        {employee.birthDate && (
+          <p className="flex items-center gap-2 truncate">
+            <Cake className="h-3.5 w-3.5 shrink-0" />
+            <span className="font-mono-tabular">{employee.birthDate}</span>
           </p>
         )}
       </div>
