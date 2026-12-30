@@ -57,7 +57,7 @@ function InviteForm() {
     }
   }, [token])
 
-  const handleAccept = async (e: React.FormEvent) => {
+  const handleAccept = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     setSubmitting(true)
     try {

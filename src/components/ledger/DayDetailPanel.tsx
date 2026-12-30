@@ -39,6 +39,7 @@ export function DayDetailPanel({
 }) {
   const sessions = useChronoStore((s) => s.sessions)
   const leaves = useChronoStore((s) => s.leaves)
+  const holidays = useChronoStore((s) => s.holidays)
   const settings = useChronoStore((s) => s.settings)
   const checkInNow = useChronoStore((s) => s.checkInNow)
   const startFromSpecificTime = useChronoStore((s) => s.startFromSpecificTime)
@@ -50,6 +51,7 @@ export function DayDetailPanel({
   const markDayOff = useChronoStore((s) => s.markDayOff)
   const deleteLeave = useChronoStore((s) => s.deleteLeave)
   const canWrite = useAuthStore((s) => s.can('sessions:write'))
+  const isAdmin = useAuthStore((s) => s.can('members:manage'))
 
   const [mode, setMode] = useState<'none' | 'manual' | 'time'>('none')
   const [title, setTitle] = useState('')
@@ -63,14 +65,17 @@ export function DayDetailPanel({
   const dayLeaves = leaves.filter(
     (l) => l.startDateKey <= dateKey && l.endDateKey >= dateKey,
   )
+  const holiday = holidays.find((item) => item.holidayDate === dateKey) ?? null
+  const isOrgOffDay = Boolean(holiday) || effectiveTargetMinutes === 0
   const hasLeave = dayLeaves.length > 0
   const liveSession = sessions.find((s) => s.endAt === null)
   const todayKey = getTodayKey()
   const isToday = dateKey === todayKey
   const isFuture = dateKey > todayKey
+  const canLogTimeOnDay = canWrite && !isFuture && (!isOrgOffDay || isAdmin)
   const remaining = Math.max(0, effectiveTargetMinutes - loggedMinutes)
 
-  const handleAdd = async (e: React.FormEvent) => {
+  const handleAdd = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     const mins = Math.max(1, Number(minutes) || 60)
     await addSession({
@@ -87,7 +92,7 @@ export function DayDetailPanel({
     toast.success(`logged ${formatDuration(mins)}`)
   }
 
-  const handleSpecificTime = async (e: React.FormEvent) => {
+  const handleSpecificTime = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     const created = await startFromSpecificTime({
       dateKey,
@@ -104,6 +109,7 @@ export function DayDetailPanel({
       toast.success(`live timer started from ${startTime}`)
     } else {
       toast.success(`logged ${formatDuration(created.durationMinutes)} (${startTime}–${endTime})`)
+      toast.success(`logged ${formatDuration(created.durationMinutes)} (${startTime}-${endTime})`)
     }
   }
 
@@ -162,6 +168,14 @@ export function DayDetailPanel({
               {remaining > 0 ? ` · ${formatDuration(remaining)} left` : ' · covered'}
             </span>
           </span>
+          {holiday && (
+            <span
+              className="chrono-pill"
+              style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+            >
+              holiday:{holiday.name}
+            </span>
+          )}
           {leaveMinutes > 0 && (
             <span
               className="chrono-pill"
@@ -173,7 +187,7 @@ export function DayDetailPanel({
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
-          {canWrite && isToday && (
+          {canLogTimeOnDay && isToday && (
             <button
               type="button"
               onClick={async () => {
@@ -202,8 +216,14 @@ export function DayDetailPanel({
             <>
               <button
                 type="button"
-                disabled={isFuture}
-                title={isFuture ? 'Cannot log time for a future date' : undefined}
+                disabled={!canLogTimeOnDay}
+                title={
+                  isFuture
+                    ? 'Cannot log time for a future date'
+                    : isOrgOffDay && !isAdmin
+                      ? 'Only an Admin can log time on a holiday or off day'
+                      : undefined
+                }
                 onClick={() => setMode(mode === 'time' ? 'none' : 'time')}
                 className="chrono-btn-ghost inline-flex items-center gap-1 px-2.5 py-1 text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{
@@ -215,8 +235,14 @@ export function DayDetailPanel({
               </button>
               <button
                 type="button"
-                disabled={isFuture}
-                title={isFuture ? 'Cannot log time for a future date' : undefined}
+                disabled={!canLogTimeOnDay}
+                title={
+                  isFuture
+                    ? 'Cannot log time for a future date'
+                    : isOrgOffDay && !isAdmin
+                      ? 'Only an Admin can log time on a holiday or off day'
+                      : undefined
+                }
                 onClick={() => setMode(mode === 'manual' ? 'none' : 'manual')}
                 className="chrono-btn-ghost inline-flex items-center gap-1 px-2.5 py-1 text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{
@@ -228,8 +254,14 @@ export function DayDetailPanel({
               </button>
               <button
                 type="button"
-                disabled={hasLeave}
-                title={hasLeave ? 'Leave is already applied for this date' : 'Half day (0.5d deducted from PTO)'}
+                disabled={hasLeave || isOrgOffDay}
+                title={
+                  isOrgOffDay
+                    ? 'Already an organization holiday or weekend off day'
+                    : hasLeave
+                      ? 'Leave is already applied for this date'
+                      : 'Half day (0.5d deducted from PTO)'
+                }
                 onClick={handleMarkHalfDay}
                 className="chrono-btn-ghost inline-flex items-center gap-1 px-2.5 py-1 text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
@@ -237,8 +269,14 @@ export function DayDetailPanel({
               </button>
               <button
                 type="button"
-                disabled={hasLeave}
-                title={hasLeave ? 'Leave is already applied for this date' : undefined}
+                disabled={hasLeave || isOrgOffDay}
+                title={
+                  isOrgOffDay
+                    ? 'Already an organization holiday or weekend off day'
+                    : hasLeave
+                      ? 'Leave is already applied for this date'
+                      : undefined
+                }
                 onClick={handleMarkOff}
                 className="chrono-btn-ghost inline-flex items-center gap-1 px-2.5 py-1 text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
@@ -415,7 +453,7 @@ export function DayDetailPanel({
                   </span>
                 )}
               </div>
-              {canWrite && (
+              {canWrite && lv.type !== 'holiday' ? (
                 <button
                   type="button"
                   onClick={async () => {
@@ -428,14 +466,27 @@ export function DayDetailPanel({
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
-              )}
+              ) : lv.type === 'holiday' ? (
+                <span
+                  className="font-mono-tabular text-[10px] uppercase"
+                  style={{ color: 'var(--ink-muted)' }}
+                >
+                  Manage in Admin
+                </span>
+              ) : null}
             </div>
           ))}
         </div>
       )}
 
       {/* Borderless Hairline Ledger Table */}
-      {isFuture && daySessions.length === 0 ? (
+      {isOrgOffDay && !isAdmin && daySessions.length === 0 ? (
+        <div className="py-5 font-mono-tabular text-xs" style={{ color: 'var(--ink-muted)' }}>
+          {holiday
+            ? `Organization holiday (${holiday.name}): excluded from weekly target hours. Only an Admin can log time on an off day.`
+            : 'Off day: only an Admin can log time on this date.'}
+        </div>
+      ) : isFuture && daySessions.length === 0 ? (
         <div className="py-5 font-mono-tabular text-xs" style={{ color: 'var(--ink-muted)' }}>
           Future date: adding time is disabled. You can still schedule leave with <strong style={{ color: 'var(--ink)' }}>off</strong>.
         </div>

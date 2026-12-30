@@ -3,6 +3,7 @@ import {
   date,
   doublePrecision,
   index,
+  integer,
   jsonb,
   pgTable,
   primaryKey,
@@ -274,5 +275,152 @@ export const userSettings = pgTable('user_settings', {
     .references(() => users.id, { onDelete: 'cascade' }),
   profile: jsonb('profile').$type<Record<string, unknown>>().notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const departments = pgTable(
+  'departments',
+  {
+    id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    code: text('code').notNull().default(''),
+    leadUserId: text('lead_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('idx_departments_org_name').on(table.organizationId, table.name),
+    index('idx_departments_org_id').on(table.organizationId),
+  ],
+)
+
+export const employeeProfiles = pgTable(
+  'employee_profiles',
+  {
+    userId: text('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    employeeCode: text('employee_code').notNull().default(''),
+    jobTitle: text('job_title').notNull().default(''),
+    departmentId: text('department_id').references(() => departments.id, {
+      onDelete: 'set null',
+    }),
+    managerUserId: text('manager_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    employmentType: text('employment_type').notNull().default('full_time'),
+    employmentStatus: text('employment_status').notNull().default('active'),
+    joinDate: date('join_date', { mode: 'string' }),
+    phone: text('phone').notNull().default(''),
+    location: text('location').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_employee_profiles_org_id').on(table.organizationId),
+    index('idx_employee_profiles_department_id').on(table.departmentId),
+  ],
+)
+
+export const attendanceRegularizations = pgTable(
+  'attendance_regularizations',
+  {
+    id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    workDate: date('work_date', { mode: 'string' }).notNull(),
+    requestedCheckIn: text('requested_check_in').notNull().default(''),
+    requestedCheckOut: text('requested_check_out').notNull().default(''),
+    reason: text('reason').notNull(),
+    status: text('status').notNull().default('pending'),
+    reviewedByUserId: text('reviewed_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    reviewNote: text('review_note').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_attendance_reg_org_status').on(table.organizationId, table.status),
+    index('idx_attendance_reg_user_date').on(table.userId, table.workDate),
+  ],
+)
+
+export const announcements = pgTable(
+  'announcements',
+  {
+    id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    category: text('category').notNull().default('general'),
+    pinned: boolean('pinned').notNull().default(false),
+    authorUserId: text('author_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_announcements_org_created').on(table.organizationId, table.createdAt),
+  ],
+)
+
+export const emailTemplates = pgTable(
+  'email_templates',
+  {
+    id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    templateKey: text('template_key').notNull(),
+    name: text('name').notNull(),
+    subject: text('subject').notNull(),
+    heading: text('heading').notNull(),
+    bodyText: text('body_text').notNull(),
+    ctaLabel: text('cta_label').notNull().default(''),
+    ctaUrl: text('cta_url').notNull().default(''),
+    accentColor: text('accent_color').notNull().default('#0f766e'),
+    footerText: text('footer_text').notNull().default(''),
+    enabled: boolean('enabled').notNull().default(true),
+    updatedByUserId: text('updated_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('idx_email_templates_org_key').on(table.organizationId, table.templateKey),
+  ],
+)
+
+export const shortTimeAlertConfigs = pgTable('short_time_alert_configs', {
+  organizationId: text('organization_id')
+    .primaryKey()
+    .references(() => organizations.id, { onDelete: 'cascade' }),
+  enabled: boolean('enabled').notNull().default(false),
+  minShortfallMinutes: integer('min_shortfall_minutes').notNull().default(60),
+  scheduleDays: jsonb('schedule_days').$type<number[]>().notNull().default([5]),
+  notifyEmployee: boolean('notify_employee').notNull().default(true),
+  notifyAdmin: boolean('notify_admin').notNull().default(false),
+  lastRunAt: timestamp('last_run_at', { withTimezone: true }),
+  updatedByUserId: text('updated_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })

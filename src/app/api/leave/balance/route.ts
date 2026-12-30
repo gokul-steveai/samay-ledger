@@ -10,7 +10,7 @@ import { checkRateLimit, getClientKey } from '@/lib/rateLimit'
 
 const AdjustSchema = z.object({
   leaveType: LeaveTypeSchema,
-  deltaDays: z.number().finite().refine((v) => v !== 0, 'Delta must be non-zero'),
+  deltaDays: z.number().refine((value) => value !== 0, 'Delta must be non-zero'),
   action: z.enum(['credit', 'debit', 'apply', 'cancel']),
   leaveEntryId: z.string().nullable().optional(),
   reason: z.string().max(300).default(''),
@@ -82,7 +82,7 @@ export async function POST(request: Request) {
     )
   }
 
-  const auth = await requirePermission('leave:write')
+  const auth = await requirePermission('members:manage')
   if ('error' in auth) return auth.error
 
   try {

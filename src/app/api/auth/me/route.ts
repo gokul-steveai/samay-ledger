@@ -1,28 +1,23 @@
-import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import { writeAuditLog } from '@/adapters/audit/logger'
+import { getSessionUser } from '@/adapters/auth/guards'
 import {
-  AUTH_COOKIE_NAME,
-  RoleSchema,
-  verifySessionToken,
-} from '@/adapters/auth/session'
-import {
-  repoFindUserByEmail,
-  repoGetUserOrganizationId,
-  repoListPublicUsers,
-  repoUpdateUserRole,
+  findUserByEmail,
+  findUserOrganizationId,
+  listPublicUsers,
+  updateUserRole,
 } from '@/adapters/auth/repository'
-import { canChangeUserRole, hasPermission } from '@/core/config/rbac'
+import { RoleSchema } from '@/adapters/auth/session'
+import { canChangeUserRole, hasPermission, isSuperAdminUser } from '@/core/config/rbac'
 
 export async function GET() {
-  const store = await cookies()
-  const token = store.get(AUTH_COOKIE_NAME)?.value
-  const user = verifySessionToken(token)
+  const user = await getSessionUser()
   if (!user) {
     return NextResponse.json({ user: null, members: [] })
   }
   const members = hasPermission(user.role, 'members:manage')
-    ? await repoListPublicUsers(await repoGetUserOrganizationId(user.id))
+    ? await listPublicUsers(await findUserOrganizationId(user.id))
     : []
   return NextResponse.json({ user, members })
 }
@@ -33,9 +28,7 @@ const RoleUpdateSchema = z.object({
 })
 
 export async function PATCH(request: Request) {
-  const store = await cookies()
-  const token = store.get(AUTH_COOKIE_NAME)?.value
-  const actor = verifySessionToken(token)
+  const actor = await getSessionUser()
   if (!actor) {
     return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
   }
@@ -47,9 +40,23 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: 'Invalid role update' }, { status: 400 })
     }
 
-    const target = await repoFindUserByEmail(parsed.data.email)
+    const target = await findUserByEmail(parsed.data.email)
     if (!target) {
       return NextResponse.json({ error: 'Member not found' }, { status: 404 })
+    }
+
+    const actorStored = await findUserByEmail(actor.email)
+    const isSuper = isSuperAdminUser({
+      email: actor.email,
+      isRootAdmin: actorStored?.isRootAdmin,
+    })
+    const actorOrgId = await findUserOrganizationId(actor.id)
+
+    if (!isSuper && target.organizationId !== actorOrgId) {
+      return NextResponse.json(
+        { error: 'Forbidden: cannot manage members of another organization.' },
+        { status: 403 },
+      )
     }
 
     const check = canChangeUserRole({
@@ -67,7 +74,19 @@ export async function PATCH(request: Request) {
       )
     }
 
-    const updated = await repoUpdateUserRole(parsed.data.email, parsed.data.role)
+    const updated = await updateUserRole(parsed.data.email, parsed.data.role)
+    await writeAuditLog({
+      organizationId: target.organizationId ?? actorOrgId,
+      category: 'user',
+      action: 'user.role_updated',
+      actorUserId: actor.id,
+      targetUserId: target.id,
+      entityType: 'user',
+      entityId: target.id,
+      summary: `Changed ${target.email} role from ${target.role} to ${parsed.data.role}`,
+      metadata: { previousRole: target.role, nextRole: parsed.data.role },
+    })
+
     return NextResponse.json({ user: updated })
   } catch (err) {
     console.error('[auth/me] role update failed:', err)

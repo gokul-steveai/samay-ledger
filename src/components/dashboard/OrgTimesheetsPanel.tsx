@@ -112,7 +112,7 @@ export function OrgTimesheetsPanel() {
     }
   }, [filterUserId])
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const handleCreate = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (!newUserId || !newTitle.trim()) return
     setCreating(true)

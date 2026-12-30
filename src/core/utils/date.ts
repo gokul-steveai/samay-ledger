@@ -96,9 +96,9 @@ export function formatWeekRange(weekStartKey: DateKey): string {
   const start = parseDateKey(weekStartKey)
   const end = parseDateKey(endKey)
   if (start.getMonth() === end.getMonth()) {
-    return `${MONTH_SHORT[start.getMonth()]} ${start.getDate()} – ${end.getDate()}`
+    return `${MONTH_SHORT[start.getMonth()]} ${start.getDate()}-${end.getDate()}`
   }
-  return `${MONTH_SHORT[start.getMonth()]} ${start.getDate()} – ${MONTH_SHORT[end.getMonth()]} ${end.getDate()}`
+  return `${MONTH_SHORT[start.getMonth()]} ${start.getDate()} - ${MONTH_SHORT[end.getMonth()]} ${end.getDate()}`
 }
 
 export function formatDuration(minutes: number): string {
@@ -169,6 +169,7 @@ export function computeDaySummary(
   settings: Pick<SettingsProfile, 'weekdayTargets' | 'targetOverrides'>,
   todayKey: DateKey,
   nowMs: number,
+  holidayDates?: ReadonlySet<DateKey>,
 ): DaySummary {
   const dt = parseDateKey(key)
   const daySessions = sessions.filter((s) => s.dateKey === key)
@@ -177,9 +178,10 @@ export function computeDaySummary(
     0,
   )
   const hasLiveSession = daySessions.some((s) => s.endAt === null)
-  const rawTargetMinutes = getTargetMinutesForDay(key, settings)
+  const isHoliday = Boolean(holidayDates?.has(key))
+  const rawTargetMinutes = isHoliday ? 0 : getTargetMinutesForDay(key, settings)
   const leaveMinutes = getLeaveMinutesForDay(key, leaves)
-  const effectiveTargetMinutes = Math.max(0, rawTargetMinutes - leaveMinutes)
+  const effectiveTargetMinutes = isHoliday ? 0 : Math.max(0, rawTargetMinutes - leaveMinutes)
   const deltaMinutes = loggedMinutes - effectiveTargetMinutes
   const progressPct =
     effectiveTargetMinutes > 0
@@ -187,7 +189,7 @@ export function computeDaySummary(
       : loggedMinutes > 0
         ? 100
         : 0
-  const isLeaveDay = leaveMinutes > 0 && effectiveTargetMinutes === 0
+  const isLeaveDay = isHoliday || (leaveMinutes > 0 && effectiveTargetMinutes === 0)
 
   let status: DaySummary['status']
   if (isLeaveDay || (rawTargetMinutes === 0 && loggedMinutes === 0)) {
@@ -239,10 +241,11 @@ export function computeWeekSummary(
   settings: Pick<SettingsProfile, 'weekdayTargets' | 'targetOverrides'>,
   todayKey: DateKey,
   nowMs: number,
+  holidayDates?: ReadonlySet<DateKey>,
 ): WeekSummary {
   const keys = getWeekDateKeys(weekStartKey)
   const days = keys.map((k) =>
-    computeDaySummary(k, sessions, leaves, settings, todayKey, nowMs),
+    computeDaySummary(k, sessions, leaves, settings, todayKey, nowMs, holidayDates),
   )
   const totalLoggedMinutes = days.reduce((s, d) => s + d.loggedMinutes, 0)
   const totalRawTargetMinutes = days.reduce((s, d) => s + d.rawTargetMinutes, 0)

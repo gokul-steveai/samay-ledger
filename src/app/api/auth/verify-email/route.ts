@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createSessionToken, setSessionCookie } from '@/adapters/auth/session'
-import { repoVerifyEmailByTokenHash } from '@/adapters/auth/repository'
+import { verifyEmailByTokenHash } from '@/adapters/auth/repository'
 import { hashVerificationToken } from '@/adapters/auth/verification'
 import { checkRateLimit, getClientKey } from '@/lib/rateLimit'
 
@@ -22,7 +22,7 @@ export async function GET(request: Request) {
   }
 
   try {
-    const user = await repoVerifyEmailByTokenHash(hashVerificationToken(token))
+    const user = await verifyEmailByTokenHash(hashVerificationToken(token))
     if (!user) {
       return NextResponse.json(
         { error: 'Verification link is invalid, already used, or expired.' },

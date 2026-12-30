@@ -27,7 +27,7 @@ function LoginForm() {
   const [needsVerification, setNeedsVerification] = useState(false)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     setSubmitting(true)
     setNeedsVerification(false)

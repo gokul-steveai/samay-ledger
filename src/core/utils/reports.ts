@@ -41,15 +41,16 @@ export function computeReportData(input: {
   leaves: LeaveEntry[]
   settings: Pick<SettingsProfile, 'weekdayTargets' | 'targetOverrides'>
   nowMs: number
+  holidayDates?: ReadonlySet<DateKey>
 }): ReportData {
-  const { mode, todayKey, activeWeekStartKey, sessions, leaves, settings, nowMs } = input
+  const { mode, todayKey, activeWeekStartKey, sessions, leaves, settings, nowMs, holidayDates } = input
 
   if (mode === 'monthly') {
     const year = input.monthYear ?? (Number(todayKey.slice(0, 4)) || 2026)
     const month0 = input.month0 ?? Math.max(0, (Number(todayKey.slice(5, 7)) || 1) - 1)
     const keys = getMonthDateKeys(year, month0)
     const days = keys.map((k) =>
-      computeDaySummary(k, sessions, leaves, settings, todayKey, nowMs),
+      computeDaySummary(k, sessions, leaves, settings, todayKey, nowMs, holidayDates),
     )
     const totalLogged = days.reduce((s, d) => s + d.loggedMinutes, 0)
     const totalTarget = days.reduce((s, d) => s + d.effectiveTargetMinutes, 0)
@@ -86,14 +87,14 @@ export function computeReportData(input: {
   if (mode === 'upcoming') {
     const keys = Array.from({ length: 7 }, (_, i) => addDays(todayKey, i))
     const days = keys.map((k) =>
-      computeDaySummary(k, sessions, leaves, settings, todayKey, nowMs),
+      computeDaySummary(k, sessions, leaves, settings, todayKey, nowMs, holidayDates),
     )
     const totalTarget = days.reduce((s, d) => s + d.effectiveTargetMinutes, 0)
     const totalLeave = days.reduce((s, d) => s + d.leaveMinutes, 0)
     const totalLogged = days.reduce((s, d) => s + d.loggedMinutes, 0)
 
     return {
-      periodLabel: `Upcoming 7 Days (${todayKey} – ${keys[6]})`,
+      periodLabel: `Upcoming 7 Days (${todayKey} - ${keys[6]})`,
       defaultSubject: `Upcoming Schedule: ${todayKey} to ${keys[6]}`,
       days,
       editableDays: days,
@@ -114,6 +115,7 @@ export function computeReportData(input: {
     settings,
     todayKey,
     nowMs,
+    holidayDates,
   )
   const range = formatWeekRange(activeWeekStartKey)
 

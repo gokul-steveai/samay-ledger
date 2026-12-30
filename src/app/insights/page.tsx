@@ -34,6 +34,7 @@ export default function InsightsPage() {
   const hydrated = useChronoStore((s) => s.hydrated)
   const sessions = useChronoStore((s) => s.sessions)
   const leaves = useChronoStore((s) => s.leaves)
+  const holidays = useChronoStore((s) => s.holidays)
   const settings = useChronoStore((s) => s.settings)
   const digestLogs = useChronoStore((s) => s.digestLogs)
   const activeWeekStartKey = useChronoStore((s) => s.activeWeekStartKey)
@@ -67,6 +68,10 @@ export default function InsightsPage() {
   const [nowMs] = useState(() => Date.now())
 
   const todayKey = hydrated ? getTodayKey() : activeWeekStartKey
+  const holidayDates = useMemo(
+    () => new Set(holidays.map((holiday) => holiday.holidayDate)),
+    [holidays],
+  )
   const reportData = useMemo(
     () =>
       computeReportData({
@@ -79,8 +84,9 @@ export default function InsightsPage() {
         leaves,
         settings,
         nowMs,
+        holidayDates,
       }),
-    [reportMode, todayKey, activeWeekStartKey, monthYear, month0, sessions, leaves, settings, nowMs],
+    [reportMode, todayKey, activeWeekStartKey, monthYear, month0, sessions, leaves, settings, nowMs, holidayDates],
   )
 
   const shiftPeriod = (delta: number) => {

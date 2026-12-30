@@ -31,8 +31,9 @@ export function OrgLeavesPanel() {
   const [loading, setLoading] = useState(true)
   const [leaves, setLeaves] = useState<OrgLeaveRow[]>([])
   const [employees, setEmployees] = useState<OrgEmployeeBalances[]>([])
-  const [selectedUserId, setSelectedUserId] = useState('')
-  const [leaveType, setLeaveType] = useState<LeaveType>('pto')
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([])
+  const [applyToAll, setApplyToAll] = useState(false)
+  const [leaveType, setLeaveType] = useState<'pto' | 'sick'>('pto')
   const [deltaDays, setDeltaDays] = useState('1')
   const [reason, setReason] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -53,15 +54,15 @@ export function OrgLeavesPanel() {
       setLeaves(json.leaves ?? [])
       const nextEmployees = json.employees ?? []
       setEmployees(nextEmployees)
-      if (!selectedUserId && nextEmployees[0]) {
-        setSelectedUserId(nextEmployees[0].userId)
-      }
+      setSelectedUserIds((prev) =>
+        prev.length > 0 ? prev : nextEmployees[0] ? [nextEmployees[0].userId] : [],
+      )
     } catch {
       toast.error('Network error loading organization leaves')
     } finally {
       setLoading(false)
     }
-  }, [selectedUserId])
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -87,7 +88,9 @@ export function OrgLeavesPanel() {
           setLeaves(json.leaves ?? [])
           const nextEmployees = json.employees ?? []
           setEmployees(nextEmployees)
-          setSelectedUserId((prev) => prev || nextEmployees[0]?.userId || '')
+          setSelectedUserIds((prev) =>
+            prev.length > 0 ? prev : nextEmployees[0] ? [nextEmployees[0].userId] : [],
+          )
         },
       )
       .catch(() => {
@@ -138,44 +141,20 @@ export function OrgLeavesPanel() {
     }
   }
 
-  const handleQuickBonus = async () => {
-    if (!selectedUserId) {
-      toast.error('Select an employee first')
-      return
-    }
-    setSubmitting(true)
-    try {
-      const res = await fetch(API_ROUTES.ADMIN_LEAVES, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'adjust_balance',
-          userId: selectedUserId,
-          leaveType: 'pto',
-          deltaDays: 1,
-          reason: reason.trim() || 'Bonus leave (worked on day off)',
-        }),
-      })
-      const json = (await res.json()) as { ok?: boolean; error?: string }
-      if (!res.ok || !json.ok) {
-        toast.error(json.error ?? 'Unable to grant bonus leave')
-        return
-      }
-      toast.success('Granted +1 bonus PTO day')
-      setReason('')
-      await loadData()
-    } catch {
-      toast.error('Network error granting bonus leave')
-    } finally {
-      setSubmitting(false)
-    }
+  const toggleEmployee = (userId: string) => {
+    setApplyToAll(false)
+    setSelectedUserIds((prev) =>
+      prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId],
+    )
   }
 
-  const handleAdjust = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const delta = Number(deltaDays)
-    if (!selectedUserId || !Number.isFinite(delta) || delta === 0) {
-      toast.error('Select an employee and enter a non-zero day adjustment')
+  const submitAdjustment = async (
+    targetLeaveType: 'pto' | 'sick',
+    delta: number,
+    noteText: string,
+  ) => {
+    if (!applyToAll && selectedUserIds.length === 0) {
+      toast.error('Select at least one employee or choose All Employees')
       return
     }
     setSubmitting(true)
@@ -184,19 +163,26 @@ export function OrgLeavesPanel() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'adjust_balance',
-          userId: selectedUserId,
-          leaveType,
+          action: 'bulk_adjust_balance',
+          applyToAll,
+          userIds: applyToAll ? [] : selectedUserIds,
+          leaveType: targetLeaveType,
           deltaDays: delta,
-          reason,
+          reason: noteText,
         }),
       })
-      const json = (await res.json()) as { ok?: boolean; error?: string }
+      const json = (await res.json()) as {
+        ok?: boolean
+        updatedCount?: number
+        error?: string
+      }
       if (!res.ok || !json.ok) {
         toast.error(json.error ?? 'Unable to adjust leave balance')
         return
       }
-      toast.success('Employee leave balance updated')
+      toast.success(
+        `Updated leave balance for ${json.updatedCount ?? 0} employee${json.updatedCount === 1 ? '' : 's'}`,
+      )
       setReason('')
       await loadData()
     } catch {
@@ -204,6 +190,24 @@ export function OrgLeavesPanel() {
     } finally {
       setSubmitting(false)
     }
+  }
+
+  const handleQuickBonus = async () => {
+    await submitAdjustment(
+      'pto',
+      1,
+      reason.trim() || 'Bonus leave (worked on day off)',
+    )
+  }
+
+  const handleAdjust = async (event: React.SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const delta = Number(deltaDays)
+    if (!Number.isFinite(delta) || delta === 0) {
+      toast.error('Enter a non-zero day adjustment')
+      return
+    }
+    await submitAdjustment(leaveType, delta, reason.trim())
   }
 
   return (
@@ -218,27 +222,68 @@ export function OrgLeavesPanel() {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-          <select
-            value={selectedUserId}
-            onChange={(e) => setSelectedUserId(e.target.value)}
-            className="rounded-lg border px-2.5 py-2 text-xs outline-none lg:col-span-2"
-            style={{
-              background: 'var(--canvas)',
-              borderColor: 'var(--border-strong)',
-              color: 'var(--ink)',
-            }}
-          >
-            {employees.map((emp) => (
-              <option key={emp.userId} value={emp.userId}>
-                {emp.name} ({emp.email})
-              </option>
-            ))}
-          </select>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] font-mono-tabular uppercase" style={{ color: 'var(--ink-muted)' }}>
+            {applyToAll
+              ? `Target: All employees (${employees.length})`
+              : `Selected: ${selectedUserIds.length} of ${employees.length}`}
+          </p>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setApplyToAll(true)
+                setSelectedUserIds(employees.map((employee) => employee.userId))
+              }}
+              className="chrono-btn-ghost px-2.5 py-1 text-[11px] cursor-pointer"
+              style={{
+                borderColor: applyToAll ? 'var(--accent)' : undefined,
+                color: applyToAll ? 'var(--accent)' : undefined,
+              }}
+            >
+              All Employees
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setApplyToAll(false)
+                setSelectedUserIds([])
+              }}
+              className="chrono-btn-ghost px-2.5 py-1 text-[11px] cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
 
+        <div className="flex flex-wrap gap-2">
+          {employees.map((employee) => {
+            const checked = applyToAll || selectedUserIds.includes(employee.userId)
+            return (
+              <label
+                key={employee.userId}
+                className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs cursor-pointer"
+                style={{
+                  background: checked ? 'var(--accent-soft)' : 'var(--canvas)',
+                  borderColor: checked ? 'var(--accent)' : 'var(--border)',
+                  color: 'var(--ink)',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggleEmployee(employee.userId)}
+                />
+                <span>{employee.name}</span>
+              </label>
+            )
+          })}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <select
             value={leaveType}
-            onChange={(e) => setLeaveType(e.target.value as LeaveType)}
+            onChange={(event) => setLeaveType(event.target.value as 'pto' | 'sick')}
             className="rounded-lg border px-2.5 py-2 text-xs outline-none"
             style={{
               background: 'var(--canvas)',
@@ -254,7 +299,7 @@ export function OrgLeavesPanel() {
             type="number"
             step={0.5}
             value={deltaDays}
-            onChange={(e) => setDeltaDays(e.target.value)}
+            onChange={(event) => setDeltaDays(event.target.value)}
             placeholder="+1 or -1"
             className="rounded-lg border px-2.5 py-2 text-xs font-mono-tabular outline-none"
             style={{
@@ -266,7 +311,7 @@ export function OrgLeavesPanel() {
 
           <button
             type="button"
-            disabled={submitting || !selectedUserId}
+            disabled={submitting || (!applyToAll && selectedUserIds.length === 0)}
             onClick={() => void handleQuickBonus()}
             className="chrono-btn-ghost px-3 py-2 text-xs cursor-pointer disabled:opacity-50"
             title="Settle worked day off with +1 PTO day"
@@ -275,7 +320,7 @@ export function OrgLeavesPanel() {
           </button>
           <button
             type="submit"
-            disabled={submitting || !selectedUserId}
+            disabled={submitting || (!applyToAll && selectedUserIds.length === 0)}
             className="chrono-btn-primary px-3 py-2 text-xs cursor-pointer disabled:opacity-50"
           >
             {submitting ? 'Updating...' : 'Apply Adjustment'}

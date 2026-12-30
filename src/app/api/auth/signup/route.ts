@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
-import { repoRegisterUser } from '@/adapters/auth/repository'
+import { createUser } from '@/adapters/auth/repository'
 import {
   createVerificationToken,
   sendVerificationEmail,
@@ -35,7 +35,7 @@ export async function POST(request: Request) {
     }
 
     const { rawToken, tokenHash, expiresAt } = createVerificationToken()
-    const user = await repoRegisterUser({
+    const user = await createUser({
       name: parsed.data.name,
       email: parsed.data.email,
       password: parsed.data.password,

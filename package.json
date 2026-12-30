@@ -1,6 +1,6 @@
 {
   "name": "chrono-atelier",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.32.0",
@@ -15,8 +15,8 @@
     "db:migrate": "node --env-file-if-exists=.env.local --env-file-if-exists=.env scripts/db-migrate.mjs",
     "db:seed": "node --env-file-if-exists=.env.local --env-file-if-exists=.env scripts/db-migrate.mjs",
     "db:generate": "drizzle-kit generate",
-    "db:push": "node --env-file-if-exists=.env.local --env-file-if-exists=.env ./node_modules/.bin/drizzle-kit push",
-    "db:studio": "node --env-file-if-exists=.env.local --env-file-if-exists=.env ./node_modules/.bin/drizzle-kit studio"
+    "db:push": "node --env-file-if-exists=.env.local --env-file-if-exists=.env ./node_modules/drizzle-kit/bin.cjs push",
+    "db:studio": "node --env-file-if-exists=.env.local --env-file-if-exists=.env ./node_modules/drizzle-kit/bin.cjs studio"
   },
   "dependencies": {
     "clsx": "^2.1.1",

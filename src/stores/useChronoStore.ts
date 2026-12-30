@@ -41,6 +41,12 @@ function getTabSync(): TabSyncAdapter {
   return tabSync
 }
 
+export interface OrganizationHolidayItem {
+  id: string
+  holidayDate: DateKey
+  name: string
+}
+
 export interface ChronoState {
   hydrated: boolean
   cloudReady: boolean
@@ -48,6 +54,7 @@ export interface ChronoState {
   syncError: string | null
   sessions: TimeSession[]
   leaves: LeaveEntry[]
+  holidays: OrganizationHolidayItem[]
   leaveBalances: LeaveBalances
   leaveAuditLogs: LeaveAuditLog[]
   digestLogs: DigestLog[]
@@ -146,6 +153,7 @@ export const useChronoStore = create<ChronoState>((set, get) => {
     syncError: null,
     sessions: [],
     leaves: [],
+    holidays: [],
     leaveBalances: { ...DEFAULT_LEAVE_BALANCES },
     leaveAuditLogs: [],
     digestLogs: [],
@@ -381,6 +389,9 @@ export const useChronoStore = create<ChronoState>((set, get) => {
     },
 
     async addLeave(input) {
+      if (input.type === 'holiday') {
+        throw new Error('Only an Admin can add organization holidays from the Admin panel.')
+      }
       const overlapping = get().leaves.find(
         (l) => l.startDateKey <= input.endDateKey && l.endDateKey >= input.startDateKey,
       )
@@ -401,7 +412,7 @@ export const useChronoStore = create<ChronoState>((set, get) => {
         balances: get().leaveBalances,
         leaveType: input.type,
         action: 'apply',
-        deltaDays: input.type === 'holiday' ? 0 : -days,
+        deltaDays: -days,
         leaveEntryId: entry.id,
         reason: input.note || `Applied ${days}d ${input.type.replace('_', ' ')}`,
       })
@@ -482,8 +493,6 @@ export const useChronoStore = create<ChronoState>((set, get) => {
       set({
         sessions: [],
         leaves: [],
-        leaveBalances: { ...DEFAULT_LEAVE_BALANCES },
-        leaveAuditLogs: [],
         digestLogs: [],
         settings: fresh,
         activeWeekStartKey: getWeekStartKey(today, fresh.weekStartsOn),
@@ -506,6 +515,7 @@ export const useChronoStore = create<ChronoState>((set, get) => {
         syncError: null,
         sessions: [],
         leaves: [],
+        holidays: [],
         leaveBalances: { ...DEFAULT_LEAVE_BALANCES },
         leaveAuditLogs: [],
         digestLogs: [],
@@ -531,13 +541,9 @@ export const useChronoStore = create<ChronoState>((set, get) => {
     async importBackup(rawJson) {
       const parsed = LedgerBackupSchema.parse(rawJson)
       const today = getTodayKey()
-      const nextBalances = parsed.leaveBalances ?? { ...DEFAULT_LEAVE_BALANCES }
-      const nextAudit = parsed.leaveAuditLogs ?? []
       set({
         sessions: parsed.sessions,
         leaves: parsed.leaves,
-        leaveBalances: nextBalances,
-        leaveAuditLogs: nextAudit,
         digestLogs: parsed.digestLogs,
         settings: parsed.settings,
         activeWeekStartKey: getWeekStartKey(today, parsed.settings.weekStartsOn),
@@ -591,6 +597,12 @@ export const useChronoStore = create<ChronoState>((set, get) => {
         const data = (await res.json()) as {
           sessions?: TimeSession[]
           leaves?: LeaveEntry[]
+          holidays?: OrganizationHolidayItem[]
+          workPolicy?: {
+            timezone: string
+            weekStartsOn: 0 | 1
+            weekdayTargets: SettingsProfile['weekdayTargets']
+          } | null
           leaveBalances?: LeaveBalances
           leaveAuditLogs?: LeaveAuditLog[]
           digestLogs?: DigestLog[]
@@ -605,10 +617,19 @@ export const useChronoStore = create<ChronoState>((set, get) => {
         const today = getTodayKey()
         const nextSessions = data.sessions ?? []
         const nextLeaves = data.leaves ?? []
+        const nextHolidays = data.holidays ?? []
         const nextBalances = data.leaveBalances ?? { ...DEFAULT_LEAVE_BALANCES }
         const nextAuditLogs = data.leaveAuditLogs ?? []
         const nextDigests = (data.digestLogs ?? []).sort((a, b) => b.sentAt - a.sentAt)
-        const nextSettings = data.settings ?? createDefaultSettings()
+        const baseSettings = data.settings ?? createDefaultSettings()
+        const nextSettings: SettingsProfile = data.workPolicy
+          ? {
+              ...baseSettings,
+              timezone: data.workPolicy.timezone,
+              weekStartsOn: data.workPolicy.weekStartsOn,
+              weekdayTargets: data.workPolicy.weekdayTargets,
+            }
+          : baseSettings
         set({
           hydrated: true,
           cloudReady: true,
@@ -616,6 +637,7 @@ export const useChronoStore = create<ChronoState>((set, get) => {
           syncError: null,
           sessions: nextSessions,
           leaves: nextLeaves,
+          holidays: nextHolidays,
           leaveBalances: nextBalances,
           leaveAuditLogs: nextAuditLogs,
           digestLogs: nextDigests,

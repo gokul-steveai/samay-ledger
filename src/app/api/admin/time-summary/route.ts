@@ -1,9 +1,7 @@
 import { and, asc, between, eq, gte, lte, ne, sql } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
-import { requirePermission } from '@/adapters/auth/guards'
-import { repoGetUserOrganizationId } from '@/adapters/auth/repository'
 import { getDb, schema } from '@/db'
-import { isDatabaseConfigured } from '@/lib/db'
+import { withTenantRoute } from '@/lib/tenantContext'
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -19,31 +17,22 @@ function getDefaultMonthRange(): { from: string; to: string } {
 }
 
 export async function GET(request: Request) {
-  if (!isDatabaseConfigured()) {
-    return NextResponse.json(
-      { error: 'PostgreSQL is not configured (set DATABASE_URL).' },
-      { status: 503 },
-    )
-  }
+  return withTenantRoute('members:manage', async (context) => {
+    const url = new URL(request.url)
+    const fallback = getDefaultMonthRange()
+    const fromParam = url.searchParams.get('from') ?? fallback.from
+    const toParam = url.searchParams.get('to') ?? fallback.to
 
-  const auth = await requirePermission('members:manage')
-  if ('error' in auth) return auth.error
+    if (!DATE_RE.test(fromParam) || !DATE_RE.test(toParam) || fromParam > toParam) {
+      return NextResponse.json(
+        { error: 'Invalid date range. Use YYYY-MM-DD with from <= to.' },
+        { status: 400 },
+      )
+    }
 
-  const url = new URL(request.url)
-  const fallback = getDefaultMonthRange()
-  const fromParam = url.searchParams.get('from') ?? fallback.from
-  const toParam = url.searchParams.get('to') ?? fallback.to
-
-  if (!DATE_RE.test(fromParam) || !DATE_RE.test(toParam) || fromParam > toParam) {
-    return NextResponse.json(
-      { error: 'Invalid date range. Use YYYY-MM-DD with from <= to.' },
-      { status: 400 },
-    )
-  }
-
-  try {
-    const organizationId = await repoGetUserOrganizationId(auth.user.id)
-    const db = getDb()
+    try {
+      const organizationId = context.organizationId
+      const db = getDb()
 
     const [[org], orgUsers, sessionAgg, leaveAgg, dailyRows, categoryRows, leaveTypeRows] =
       await Promise.all([
@@ -228,4 +217,5 @@ export async function GET(request: Request) {
     console.error('[admin/time-summary] load failed:', err)
     return NextResponse.json({ error: 'Unable to load time summary.' }, { status: 500 })
   }
+  })
 }

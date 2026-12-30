@@ -3,6 +3,10 @@
     {
       "path": "/api/cron/leave-accrual",
       "schedule": "0 0 * * *"
+    },
+    {
+      "path": "/api/cron/short-time-alert",
+      "schedule": "0 17 * * 1-5"
     }
   ]
 }

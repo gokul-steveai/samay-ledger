@@ -1,22 +1,39 @@
+import { randomUUID } from 'node:crypto'
 import { and, eq, inArray } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { writeAuditLog } from '@/adapters/audit/logger'
 import { requirePermission } from '@/adapters/auth/guards'
 import {
-  isAccrualDue,
-  type AccrualFrequency,
-} from '@/core/utils/leaveBalance'
+  findUserByEmail,
+  findUserOrganizationId,
+} from '@/adapters/auth/repository'
+import { isSuperAdminUser } from '@/core/config/rbac'
+import { resolveAccrualStrategy } from '@/core/strategies/accrualStrategy'
+import type { AccrualFrequency } from '@/core/utils/leaveBalance'
 import { getDb, schema } from '@/db'
 import { isDatabaseConfigured } from '@/lib/db'
 
-async function isAuthorizedCron(request: Request): Promise<boolean> {
+async function resolveCronScope(
+  request: Request,
+): Promise<{ ok: true; organizationId: string | null } | { ok: false }> {
   const cronSecret = process.env.CRON_SECRET?.trim()
   const authHeader = request.headers.get('authorization')?.trim()
   if (cronSecret && authHeader === `Bearer ${cronSecret}`) {
-    return true
+    return { ok: true, organizationId: null }
   }
+
   const auth = await requirePermission('members:manage')
-  return !('error' in auth)
+  if ('error' in auth) return { ok: false }
+
+  const stored = await findUserByEmail(auth.user.email)
+  const isSuper = isSuperAdminUser({
+    email: auth.user.email,
+    isRootAdmin: stored?.isRootAdmin,
+  })
+  if (isSuper) return { ok: true, organizationId: null }
+
+  const organizationId = await findUserOrganizationId(auth.user.id)
+  return { ok: true, organizationId }
 }
 
 export async function POST(request: Request) {
@@ -27,18 +44,25 @@ export async function POST(request: Request) {
     )
   }
 
-  const authorized = await isAuthorizedCron(request)
-  if (!authorized) {
+  const scope = await resolveCronScope(request)
+  if (!scope.ok) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
   try {
     const db = getDb()
     const now = new Date()
+    const filter = scope.organizationId
+      ? and(
+        inArray(schema.leaveAccrualPolicies.leaveType, ['pto', 'sick']),
+        eq(schema.leaveAccrualPolicies.organizationId, scope.organizationId),
+      )
+      : inArray(schema.leaveAccrualPolicies.leaveType, ['pto', 'sick'])
+
     const policies = await db
       .select()
       .from(schema.leaveAccrualPolicies)
-      .where(inArray(schema.leaveAccrualPolicies.leaveType, ['pto', 'sick']))
+      .where(filter)
 
     let policiesProcessed = 0
     let creditsApplied = 0
@@ -47,7 +71,7 @@ export async function POST(request: Request) {
       const rate = Number(policy.accrualDaysPerMonth)
       const frequency = policy.accrualFrequency as AccrualFrequency
       if (rate <= 0) continue
-      if (!isAccrualDue(frequency, policy.lastAccruedAt, now)) continue
+      if (!resolveAccrualStrategy(frequency).isDue(policy.lastAccruedAt, now)) continue
 
       await db.transaction(async (tx) => {
         const orgUsers = await tx
@@ -95,6 +119,21 @@ export async function POST(request: Request) {
               ),
             )
 
+          const reason = `Scheduled ${frequency.replace('_', ' ')} accrual`
+          await tx.insert(schema.leaveAuditLogs).values({
+            id: randomUUID(),
+            userId: employee.id,
+            actorUserId: null,
+            leaveType: policy.leaveType,
+            action: 'credit',
+            deltaDays: actualDelta,
+            balanceBefore: before,
+            balanceAfter: after,
+            leaveEntryId: null,
+            reason,
+            createdAt: now,
+          })
+
           await writeAuditLog(
             {
               organizationId: policy.organizationId,
@@ -104,7 +143,7 @@ export async function POST(request: Request) {
               targetUserId: employee.id,
               entityType: 'leave_balance',
               entityId: `${employee.id}:${policy.leaveType}`,
-              summary: `Scheduled ${frequency.replace('_', ' ')} accrual (+${actualDelta}d ${policy.leaveType})`,
+              summary: `${reason} (+${actualDelta}d ${policy.leaveType})`,
               metadata: {
                 leaveType: policy.leaveType,
                 frequency,

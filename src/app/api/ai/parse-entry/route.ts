@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import { requirePermission } from '@/adapters/auth/guards'
 import { OfflineHeuristicAiAdapter } from '@/adapters/ai/offlineHeuristic'
 import { DateKeySchema } from '@/core/schemas/domain'
 import { checkRateLimit, getClientKey } from '@/lib/rateLimit'
@@ -18,6 +19,9 @@ export async function POST(request: Request) {
       { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } },
     )
   }
+
+  const auth = await requirePermission('sessions:write')
+  if ('error' in auth) return auth.error
 
   try {
     const json: unknown = await request.json()
